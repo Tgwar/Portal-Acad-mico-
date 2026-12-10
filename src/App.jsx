@@ -15,13 +15,26 @@ import {
   deleteDoc,
   onSnapshot,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, TEACHER_EMAIL } from './firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  studentGoogleProvider,
+  TEACHER_EMAIL,
+  STUDENT_DOMAIN,
+} from './firebase';
 
 // ============================================================================
 // FUNÇÕES UTILITÁRIAS (FORA DO COMPONENTE PRINCIPAL)
 // ============================================================================
 
 const MAX_ALLOWED_STRIKES = 2; // Bloqueia automaticamente na 3ª ocorrência (> 2)
+
+const isInstitutionalEmail = (email) =>
+  String(email || '')
+    .trim()
+    .toLowerCase()
+    .endsWith(STUDENT_DOMAIN.toLowerCase());
 
 const obfuscateVisualText = (str) => (str ? String(str).split(' ').join(' \u200B') : '');
 
@@ -132,8 +145,8 @@ const generateExamId = (subject, title, grade = '') => {
 };
 
 const AUTH_MODE_LABELS = {
-  both: 'Google + Nome',
-  google: 'Somente Google',
+  both: 'Institucional + Nome',
+  google: 'Somente @aluno.educa.go.gov.br',
   anonymous: 'Somente Nome',
 };
 
@@ -361,7 +374,6 @@ export default function App() {
 
         const savedLocal = readLocalExamLock(examId);
 
-        // Primeiro tenta consultar o Firestore caso o usuário já esteja autenticado
         let respSnap = null;
         if (user) {
           const respRef = doc(db, 'exams', examId, 'responses', user.uid);
@@ -402,7 +414,6 @@ export default function App() {
           setCopyAttempts(savedCopies);
           setReloads(savedReloads);
 
-          // Caso 1: Prova já finalizada
           if (data.status === 'finished' || !data.status) {
             setHasFinished(true);
             setHasStarted(true);
@@ -424,7 +435,6 @@ export default function App() {
             return;
           }
 
-          // Caso 2: Prova bloqueada aguardando desbloqueio do professor
           if (data.status === 'blocked') {
             const reason =
               data.blockedReason ||
@@ -448,7 +458,6 @@ export default function App() {
             return;
           }
 
-          // Caso 3: Sessão em andamento (F5 detectado)
           setHasStarted(true);
           setHasFinished(false);
           setIsBlocked(false);
@@ -468,7 +477,6 @@ export default function App() {
 
             const nowIso = new Date().toISOString();
 
-            // Se atualizou a página mais de 2 vezes (3ª vez), bloqueia automaticamente
             if (nextReloadStrikes > MAX_ALLOWED_STRIKES) {
               const reason =
                 'A página foi atualizada (F5) mais de 2 vezes durante a avaliação.';
@@ -544,7 +552,6 @@ export default function App() {
           return;
         }
 
-        // Trava auxiliar no navegador (impede refazer a prova se a sessão anônima cair no mesmo aparelho)
         if (!isTeacher && savedLocal) {
           if (savedLocal.status === 'finished') {
             setStudentName(savedLocal.studentName || '');
@@ -576,7 +583,6 @@ export default function App() {
           }
         }
 
-        // Nenhum envio anterior encontrado: abre tela de login da prova
         setHasStarted(false);
         setHasFinished(false);
         setIsBlocked(false);
@@ -602,7 +608,7 @@ export default function App() {
     loadExamAndSession();
   }, [authReady, user, examId, isTeacher]);
 
-  // 3. Listener em tempo real na tela BLOQUEADA: destrava sozinho assim que o professor desbloquear
+  // 3. Listener em tempo real na tela BLOQUEADA: destrava sozinho assim que o professor liberar
   useEffect(() => {
     if (view !== 'blocked' || !currentExam || !user) return;
 
@@ -690,7 +696,6 @@ export default function App() {
       const nowIso = new Date().toISOString();
       const respRef = doc(db, 'exams', currentExam.id, 'responses', user.uid);
 
-      // Bloqueia na 3ª tentativa (> 2)
       if (nextCheatStrikes > MAX_ALLOWED_STRIKES) {
         const reason =
           'Saída da tela da avaliação ou tentativa de cópia detectada mais de 2 vezes.';
@@ -776,7 +781,7 @@ export default function App() {
   }, [view, showAdminModal, currentExam, user, studentName, startedAt]);
 
   // ==========================================================================
-  // AÇÕES DO ALUNO (GOOGLE + ANÔNIMO)
+  // AÇÕES DO ALUNO (CONTA INSTITUCIONAL @aluno.educa.go.gov.br + ANÔNIMO)
   // ==========================================================================
 
   const handleOpenCodeFromHome = (e) => {
@@ -801,15 +806,26 @@ export default function App() {
   const handleStudentGoogleSignIn = async () => {
     setGoogleSigningIn(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, studentGoogleProvider);
+      const email = (cred.user?.email || '').trim().toLowerCase();
+      const isTeacherAccount = email === TEACHER_EMAIL.trim().toLowerCase();
+
+      if (!isTeacherAccount && !isInstitutionalEmail(email)) {
+        await signOut(auth);
+        setAlertModal({
+          open: true,
+          title: 'Use seu E-mail Institucional',
+          message: `A conta "${cred.user?.email}" não é institucional. Para fazer esta avaliação, entre exclusivamente com o seu e-mail escolar terminado em ${STUDENT_DOMAIN}.`,
+        });
+        return;
+      }
     } catch (err) {
       if (err?.code !== 'auth/popup-closed-by-user') {
         console.error('Erro no login Google do aluno:', err);
         setAlertModal({
           open: true,
           title: 'Não foi possível entrar com o Google',
-          message:
-            'Verifique se você abriu o link no Chrome/Safari (e não dentro do WhatsApp) ou se a conta institucional permite login. Se preferir, use a entrada com Nome Completo caso esteja disponível.',
+          message: `Verifique se você abriu o link no Chrome/Safari (e não dentro do WhatsApp) e se escolheu seu e-mail institucional (${STUDENT_DOMAIN}).`,
         });
       }
     } finally {
@@ -833,8 +849,7 @@ export default function App() {
       setAlertModal({
         open: true,
         title: 'Sessão não identificada',
-        message:
-          'Entre novamente com a mesma conta Google que você usou ao iniciar a prova ou peça orientação ao seu professor.',
+        message: `Entre novamente com a mesma conta institucional (${STUDENT_DOMAIN}) que você usou ao iniciar a prova ou peça orientação ao seu professor.`,
       });
       return;
     }
@@ -965,6 +980,18 @@ export default function App() {
     e.preventDefault();
     if (enforceLocalLockBeforeStart()) return;
 
+    if (!user || user.isAnonymous) return;
+
+    if (!isTeacher && !isInstitutionalEmail(user.email)) {
+      await signOut(auth);
+      setAlertModal({
+        open: true,
+        title: 'E-mail Não Institucional',
+        message: `Apenas contas institucionais (${STUDENT_DOMAIN}) podem iniciar esta prova. Entre novamente com o seu e-mail da escola.`,
+      });
+      return;
+    }
+
     const finalName = (studentName || user?.displayName || '').trim();
     if (!finalName) {
       setAlertModal({
@@ -982,7 +1009,6 @@ export default function App() {
       });
       return;
     }
-    if (!user || user.isAnonymous) return;
 
     setSubmitting(true);
     isStartingRef.current = true;
@@ -993,7 +1019,7 @@ export default function App() {
       setAlertModal({
         open: true,
         title: 'Erro ao Iniciar',
-        message: 'Não foi possível iniciar sua prova. Verifique sua internet ou se a prova ainda está aberta.',
+        message: `Não foi possível iniciar sua prova. Confirme se está usando sua conta ${STUDENT_DOMAIN} e se a prova ainda está aberta.`,
       });
     } finally {
       isStartingRef.current = false;
@@ -1785,6 +1811,8 @@ export default function App() {
   const totalQuestionsCount = currentExam?.questions?.length || 0;
   const examAuthMode = currentExam?.authMode || 'google';
   const isLoggedWithGoogle = Boolean(user && !user.isAnonymous);
+  const isGoogleAccountAllowed =
+    isLoggedWithGoogle && (isTeacher || isInstitutionalEmail(user.email));
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -1893,11 +1921,38 @@ export default function App() {
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm font-medium">
                 Esta avaliação está encerrada no momento e não aceita novas respostas.
               </div>
-            ) : isLoggedWithGoogle && examAuthMode !== 'anonymous' ? (
+            ) : isLoggedWithGoogle && !isGoogleAccountAllowed && examAuthMode !== 'anonymous' ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-red-50 border border-red-200 space-y-2 text-sm text-red-800">
+                  <p className="font-bold">Conta pessoal detectada ({user.email})</p>
+                  <p>
+                    Esta avaliação aceita apenas e-mails institucionais terminados em{' '}
+                    <strong>{STUDENT_DOMAIN}</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleStudentGoogleSignIn}
+                  disabled={googleSigningIn}
+                  className="w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold transition cursor-pointer"
+                >
+                  {googleSigningIn
+                    ? 'Conectando...'
+                    : `Trocar para E-mail ${STUDENT_DOMAIN}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStudentSignOut}
+                  className="w-full py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold cursor-pointer"
+                >
+                  Sair desta conta
+                </button>
+              </div>
+            ) : isGoogleAccountAllowed && examAuthMode !== 'anonymous' ? (
               <form onSubmit={handleStartWithGoogleAccount} className="space-y-4">
                 <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 space-y-1">
                   <div className="text-xs font-semibold text-blue-700 uppercase">
-                    Conta Google conectada
+                    {isTeacher ? 'Modo de Teste (Professor)' : 'Conta Institucional Conectada'}
                   </div>
                   <div className="text-sm font-bold text-slate-900">{user.email}</div>
                   <button
@@ -1941,7 +1996,7 @@ export default function App() {
                       onClick={handleStudentGoogleSignIn}
                       className="w-full py-3.5 px-4 rounded-xl border-2 border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold flex items-center justify-center gap-3 transition cursor-pointer shadow-sm"
                     >
-                      <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+                      <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                         <path
                           fill="#4285F4"
                           d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
@@ -1959,10 +2014,14 @@ export default function App() {
                           d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4 3.1c.95-2.83 3.6-4.94 6.72-4.94z"
                         />
                       </svg>
-                      <span>{googleSigningIn ? 'Conectando...' : 'Entrar com Conta Google'}</span>
+                      <span>
+                        {googleSigningIn
+                          ? 'Conectando...'
+                          : `Entrar com ${STUDENT_DOMAIN}`}
+                      </span>
                     </button>
                     <p className="text-xs text-center text-slate-500">
-                      Use seu e-mail institucional da escola.
+                      Permitido apenas e-mail institucional da escola ({STUDENT_DOMAIN}).
                     </p>
                   </div>
                 )}
@@ -2304,7 +2363,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* ABA 1: LISTA DE PROVAS (COM DUPLICAÇÃO PARA VÁRIAS TURMAS) */}
+            {/* ABA 1: LISTA DE PROVAS */}
             {adminTab === 'list' && (
               <div className="space-y-4">
                 {duplicateSuccessBanner && (
@@ -2429,8 +2488,8 @@ export default function App() {
                             className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700 cursor-pointer"
                             title="Modo de entrada dos alunos"
                           >
-                            <option value="google">Somente Google</option>
-                            <option value="both">Google + Nome</option>
+                            <option value="google">Somente {STUDENT_DOMAIN}</option>
+                            <option value="both">Institucional + Nome</option>
                             <option value="anonymous">Somente Nome</option>
                           </select>
                           <button
@@ -2448,7 +2507,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ABA 2: CRIAR NOVA PROVA (GERADOR GEMINI INTEGRADO + PRÉVIA COM GABARITO) */}
+            {/* ABA 2: CRIAR NOVA PROVA */}
             {adminTab === 'create' && (
               <div className="space-y-6">
                 {createdExamLink && (
@@ -2743,9 +2802,9 @@ export default function App() {
                           className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         >
                           <option value="google">
-                            Somente Conta Google (Recomendado - trava por e-mail)
+                            Somente {STUDENT_DOMAIN} (Recomendado - 1 envio por aluno)
                           </option>
-                          <option value="both">Google e Nome (os dois liberados)</option>
+                          <option value="both">Institucional ({STUDENT_DOMAIN}) + Nome</option>
                           <option value="anonymous">Somente Nome Completo (Anônimo)</option>
                         </select>
                       </div>
@@ -2763,7 +2822,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ABA 3: ANALYTICS + BOTÃO DE DESBLOQUEIO */}
+            {/* ABA 3: ANALYTICS + DESBLOQUEIO */}
             {adminTab === 'analytics' && selectedExam && (
               <div className="space-y-6">
                 <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
@@ -2923,7 +2982,7 @@ export default function App() {
                                     : 'bg-slate-100 text-slate-600'
                                 }`}
                               >
-                                {usedGoogle ? 'Google' : 'Anônimo'}
+                                {usedGoogle ? 'Institucional' : 'Anônimo'}
                               </span>
                             </td>
                             <td className="py-3 px-2">
@@ -3185,8 +3244,8 @@ export default function App() {
                     onChange={(e) => setDupAuthMode(e.target.value)}
                     className="w-full p-3 border border-slate-300 rounded-xl text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   >
-                    <option value="google">Somente Google</option>
-                    <option value="both">Google + Nome</option>
+                    <option value="google">Somente {STUDENT_DOMAIN}</option>
+                    <option value="both">Institucional + Nome</option>
                     <option value="anonymous">Somente Nome</option>
                   </select>
                 </div>
