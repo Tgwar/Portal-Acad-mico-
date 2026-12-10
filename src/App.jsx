@@ -13,12 +13,15 @@ import {
   getDocs,
   updateDoc,
   deleteDoc,
+  onSnapshot,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, TEACHER_EMAIL } from './firebase';
 
 // ============================================================================
 // FUNÇÕES UTILITÁRIAS (FORA DO COMPONENTE PRINCIPAL)
 // ============================================================================
+
+const MAX_ALLOWED_STRIKES = 2; // Bloqueia automaticamente na 3ª ocorrência (> 2)
 
 const obfuscateVisualText = (str) => (str ? String(str).split(' ').join(' \u200B') : '');
 
@@ -131,7 +134,7 @@ const SAMPLE_EXAM_JSON = JSON.stringify(
         baseText:
           'Um estacionamento cobra uma taxa fixa de R$ 8,00 pela entrada mais R$ 4,00 por hora de permanência. O gráfico abaixo representa o valor total pago y (em reais) em função do tempo x (em horas).',
         visualSvg:
-          "<svg viewBox='0 0 420 190' class='w-full max-w-lg mx-auto h-auto' xmlns='[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)'><rect width='420' height='190' fill='#ffffff'/><line x1='55' y1='155' x2='380' y2='155' stroke='#334155' stroke-width='2'/><line x1='55' y1='155' x2='55' y2='20' stroke='#334155' stroke-width='2'/><line x1='55' y1='125' x2='315' y2='35' stroke='#2563eb' stroke-width='3'/><circle cx='55' cy='125' r='4' fill='#1e40af'/><circle cx='185' cy='80' r='4' fill='#1e40af'/><line x1='185' y1='80' x2='185' y2='155' stroke='#94a3b8' stroke-dasharray='4,4'/><line x1='55' y1='80' x2='185' y2='80' stroke='#94a3b8' stroke-dasharray='4,4'/><text x='30' y='129' font-size='12' fill='#0f172a'>8</text><text x='24' y='84' font-size='12' fill='#0f172a'>20</text><text x='181' y='172' font-size='12' fill='#0f172a'>3</text><text x='345' y='172' font-size='12' font-weight='bold' fill='#0f172a'>x (h)</text><text x='14' y='28' font-size='12' font-weight='bold' fill='#0f172a'>y (R$)</text></svg>",
+          "<svg viewBox='0 0 420 190' class='w-full max-w-lg mx-auto h-auto' xmlns='http://www.w3.org/2000/svg'><rect width='420' height='190' fill='#ffffff'/><line x1='55' y1='155' x2='380' y2='155' stroke='#334155' stroke-width='2'/><line x1='55' y1='155' x2='55' y2='20' stroke='#334155' stroke-width='2'/><line x1='55' y1='125' x2='315' y2='35' stroke='#2563eb' stroke-width='3'/><circle cx='55' cy='125' r='4' fill='#1e40af'/><circle cx='185' cy='80' r='4' fill='#1e40af'/><line x1='185' y1='80' x2='185' y2='155' stroke='#94a3b8' stroke-dasharray='4,4'/><line x1='55' y1='80' x2='185' y2='80' stroke='#94a3b8' stroke-dasharray='4,4'/><text x='30' y='129' font-size='12' fill='#0f172a'>8</text><text x='24' y='84' font-size='12' fill='#0f172a'>20</text><text x='181' y='172' font-size='12' fill='#0f172a'>3</text><text x='345' y='172' font-size='12' font-weight='bold' fill='#0f172a'>x (h)</text><text x='14' y='28' font-size='12' font-weight='bold' fill='#0f172a'>y (R$)</text></svg>",
         question:
           'Se um motorista permanecer nesse estacionamento por 5 horas, qual será o valor total a pagar?',
         options: ['R$ 20,00', 'R$ 24,00', 'R$ 28,00', 'R$ 32,00', 'R$ 44,00'],
@@ -168,6 +171,7 @@ export default function App() {
   const [examId, setExamId] = useState(initialExamId);
   const [manualCode, setManualCode] = useState('');
 
+  // Views: 'home' | 'loading' | 'login' | 'quiz' | 'blocked' | 'results' | 'admin'
   const [view, setView] = useState(initialExamId ? 'loading' : 'home');
   const viewRef = useRef(view);
   const [user, setUser] = useState(null);
@@ -179,6 +183,10 @@ export default function App() {
   const [studentName, setStudentName] = useState('');
   const [hasStarted, setHasStarted] = useState(false);
   const [hasFinished, setHasFinished] = useState(false);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [blockedReason, setBlockedReason] = useState('');
+  const [checkingUnlock, setCheckingUnlock] = useState(false);
+
   const [shuffledQuestions, setShuffledQuestions] = useState([]);
   const [answers, setAnswers] = useState({});
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
@@ -188,11 +196,18 @@ export default function App() {
   const [score, setScore] = useState(0);
   const [reloads, setReloads] = useState(0);
   const [tabSwitches, setTabSwitches] = useState(0);
+  const [copyAttempts, setCopyAttempts] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
 
+  // Refs para evitar stale closures em listeners e contadores de bloqueio
   const tabSwitchesRef = useRef(0);
+  const copyAttemptsRef = useRef(0);
+  const reloadsRef = useRef(0);
+  const cheatStrikesRef = useRef(0);
+  const reloadStrikesRef = useRef(0);
   const lastSwitchAtRef = useRef(0);
+  const lastCopyAtRef = useRef(0);
   const restoredExamRef = useRef('');
   const isStartingRef = useRef(false);
 
@@ -216,6 +231,7 @@ export default function App() {
   const [createdExamLink, setCreatedExamLink] = useState('');
   const [copiedExamId, setCopiedExamId] = useState('');
   const [examToDelete, setExamToDelete] = useState(null);
+  const [unlockingUid, setUnlockingUid] = useState('');
 
   // Estados do Gerador Integrado com Gemini
   const [aiSubject, setAiSubject] = useState('Matemática');
@@ -242,7 +258,7 @@ export default function App() {
       user.email.toLowerCase() === TEACHER_EMAIL.trim().toLowerCase()
   );
 
-  // Prévia visual automática do JSON preenchido
+  // Prévia visual automática do JSON preenchido (gabarito mantido apenas para o professor)
   const previewExam = useMemo(() => {
     if (!jsonInput.trim()) return null;
     try {
@@ -274,7 +290,7 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // 2. Carrega prova pela URL (?prova=ID) e restaura sessão (Anti-F5)
+  // 2. Carrega prova pela URL (?prova=ID) e restaura sessão (Anti-F5 + Bloqueio > 2 F5)
   useEffect(() => {
     if (!authReady) return;
     if (viewRef.current === 'admin' || isStartingRef.current) return;
@@ -288,7 +304,11 @@ export default function App() {
       if (viewRef.current === 'admin' || isStartingRef.current) return;
       setExamLoadError('');
 
-      if (user && viewRef.current === 'quiz' && restoredExamRef.current === `${examId}:${user.uid}`) {
+      if (
+        user &&
+        (viewRef.current === 'quiz' || viewRef.current === 'blocked') &&
+        restoredExamRef.current === `${examId}:${user.uid}`
+      ) {
         return;
       }
 
@@ -312,10 +332,17 @@ export default function App() {
         if (!user) {
           setHasStarted(false);
           setHasFinished(false);
+          setIsBlocked(false);
+          setBlockedReason('');
           setAnswers({});
           setStudentName('');
           tabSwitchesRef.current = 0;
+          copyAttemptsRef.current = 0;
+          reloadsRef.current = 0;
+          cheatStrikesRef.current = 0;
+          reloadStrikesRef.current = 0;
           setTabSwitches(0);
+          setCopyAttempts(0);
           setReloads(0);
           navigateView('login');
           return;
@@ -342,32 +369,102 @@ export default function App() {
           setScore(data.score || 0);
 
           const savedSwitches = Number(data.tabSwitches || 0);
-          tabSwitchesRef.current = savedSwitches;
-          setTabSwitches(savedSwitches);
+          const savedCopies = Number(data.copyAttempts || 0);
+          const savedReloads = Number(data.reloads || 0);
+          const savedCheatStrikes = Number(data.cheatStrikes ?? savedSwitches + savedCopies);
+          const savedReloadStrikes = Number(data.reloadStrikes ?? savedReloads);
 
+          tabSwitchesRef.current = savedSwitches;
+          copyAttemptsRef.current = savedCopies;
+          reloadsRef.current = savedReloads;
+          cheatStrikesRef.current = savedCheatStrikes;
+          reloadStrikesRef.current = savedReloadStrikes;
+
+          setTabSwitches(savedSwitches);
+          setCopyAttempts(savedCopies);
+          setReloads(savedReloads);
+
+          // Caso 1: Prova já finalizada
           if (data.status === 'finished' || !data.status) {
             setHasFinished(true);
             setHasStarted(true);
-            setReloads(Number(data.reloads || 0));
+            setIsBlocked(false);
+            setBlockedReason('');
             navigateView('results');
             return;
           }
 
+          // Caso 2: Prova bloqueada aguardando desbloqueio do professor
+          if (data.status === 'blocked') {
+            restoredExamRef.current = `${examId}:${user.uid}`;
+            setHasStarted(true);
+            setHasFinished(false);
+            setIsBlocked(true);
+            setBlockedReason(
+              data.blockedReason ||
+                'Sua avaliação foi bloqueada por exceder o limite de tentativas de cola ou atualizações da página.'
+            );
+            navigateView('blocked');
+            return;
+          }
+
+          // Caso 3: Sessão em andamento (F5 detectado)
           setHasStarted(true);
           setHasFinished(false);
+          setIsBlocked(false);
+          setBlockedReason('');
 
           const restoreKey = `${examId}:${user.uid}`;
-          let nextReloads = Number(data.reloads || 0);
+          let nextReloads = savedReloads;
+          let nextReloadStrikes = savedReloadStrikes;
+
           if (restoredExamRef.current !== restoreKey) {
             restoredExamRef.current = restoreKey;
             nextReloads += 1;
+            nextReloadStrikes += 1;
+            reloadsRef.current = nextReloads;
+            reloadStrikesRef.current = nextReloadStrikes;
+            setReloads(nextReloads);
+
+            const nowIso = new Date().toISOString();
+
+            // Se atualizou a página mais de 2 vezes (3ª vez), bloqueia automaticamente
+            if (nextReloadStrikes > MAX_ALLOWED_STRIKES) {
+              const reason =
+                'A página foi atualizada (F5) mais de 2 vezes durante a avaliação.';
+              try {
+                if (examData.isOpen) {
+                  await setDoc(
+                    respRef,
+                    {
+                      reloads: nextReloads,
+                      reloadStrikes: nextReloadStrikes,
+                      status: 'blocked',
+                      blockedReason: reason,
+                      blockedAt: nowIso,
+                      lastActivityAt: nowIso,
+                    },
+                    { merge: true }
+                  );
+                }
+              } catch (e) {
+                console.error('Erro ao registrar bloqueio por F5:', e);
+              }
+              setIsBlocked(true);
+              setBlockedReason(reason);
+              setAlertModal({ open: false, title: '', message: '' });
+              navigateView('blocked');
+              return;
+            }
+
             try {
               if (examData.isOpen) {
                 await setDoc(
                   respRef,
                   {
                     reloads: nextReloads,
-                    lastActivityAt: new Date().toISOString(),
+                    reloadStrikes: nextReloadStrikes,
+                    lastActivityAt: nowIso,
                   },
                   { merge: true }
                 );
@@ -375,8 +472,13 @@ export default function App() {
             } catch (e) {
               console.error('Erro ao registrar recarregamento:', e);
             }
+
+            setAlertModal({
+              open: true,
+              title: 'Aviso: Atualização de Página Detectada',
+              message: `Você atualizou a página (${nextReloadStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Se atualizar mais uma vez além do limite, sua avaliação será bloqueada automaticamente.`,
+            });
           }
-          setReloads(nextReloads);
 
           try {
             localStorage.setItem(
@@ -387,6 +489,7 @@ export default function App() {
                 status: 'in_progress',
                 startedAt: data.startedAt,
                 tabSwitches: savedSwitches,
+                copyAttempts: savedCopies,
                 reloads: nextReloads,
               })
             );
@@ -398,10 +501,17 @@ export default function App() {
         } else {
           setHasStarted(false);
           setHasFinished(false);
+          setIsBlocked(false);
+          setBlockedReason('');
           setAnswers({});
           setStudentName(!user.isAnonymous && user.displayName ? user.displayName : '');
           tabSwitchesRef.current = 0;
+          copyAttemptsRef.current = 0;
+          reloadsRef.current = 0;
+          cheatStrikesRef.current = 0;
+          reloadStrikesRef.current = 0;
           setTabSwitches(0);
+          setCopyAttempts(0);
           setReloads(0);
           navigateView('login');
         }
@@ -415,7 +525,55 @@ export default function App() {
     loadExamAndSession();
   }, [authReady, user, examId]);
 
-  // 3. Monitoramento anti-cola (saída de tela / troca de aba com debounce 1500ms)
+  // 3. Listener em tempo real na tela BLOQUEADA: destrava sozinho assim que o professor desbloquear
+  useEffect(() => {
+    if (view !== 'blocked' || !currentExam || !user) return;
+
+    const respRef = doc(db, 'exams', currentExam.id, 'responses', user.uid);
+    const unsubscribe = onSnapshot(
+      respRef,
+      (snap) => {
+        if (!snap.exists() || viewRef.current === 'admin') return;
+        const data = snap.data();
+        if (data.status === 'in_progress') {
+          cheatStrikesRef.current = Number(data.cheatStrikes || 0);
+          reloadStrikesRef.current = Number(data.reloadStrikes || 0);
+          tabSwitchesRef.current = Number(data.tabSwitches || 0);
+          copyAttemptsRef.current = Number(data.copyAttempts || 0);
+          reloadsRef.current = Number(data.reloads || 0);
+
+          setTabSwitches(tabSwitchesRef.current);
+          setCopyAttempts(copyAttemptsRef.current);
+          setReloads(reloadsRef.current);
+          setAnswers(data.answers || {});
+          setIsBlocked(false);
+          setBlockedReason('');
+          restoredExamRef.current = `${currentExam.id}:${user.uid}`;
+          navigateView('quiz');
+          setAlertModal({
+            open: true,
+            title: 'Avaliação Desbloqueada',
+            message:
+              'Seu professor liberou a continuidade da avaliação. Evite sair da tela, tentar copiar ou atualizar a página.',
+          });
+        } else if (data.status === 'finished') {
+          setScore(data.score || 0);
+          setFinishedAt(data.finishedAt || null);
+          setDurationSeconds(data.durationSeconds || 0);
+          setIsBlocked(false);
+          setHasFinished(true);
+          navigateView('results');
+        }
+      },
+      (err) => {
+        console.error('Erro no listener de desbloqueio:', err);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [view, currentExam, user]);
+
+  // 4. Monitoramento anti-cola (saída de tela / troca de aba com bloqueio > 2 vezes)
   useEffect(() => {
     if (view !== 'quiz' || showAdminModal || !currentExam || !user) return;
 
@@ -426,15 +584,48 @@ export default function App() {
       lastSwitchAtRef.current = nowMs;
 
       const nextSwitches = tabSwitchesRef.current + 1;
+      const nextCheatStrikes = cheatStrikesRef.current + 1;
       tabSwitchesRef.current = nextSwitches;
+      cheatStrikesRef.current = nextCheatStrikes;
       setTabSwitches(nextSwitches);
 
       const nowIso = new Date().toISOString();
+      const respRef = doc(db, 'exams', currentExam.id, 'responses', user.uid);
+
+      // Bloqueia na 3ª tentativa (> 2)
+      if (nextCheatStrikes > MAX_ALLOWED_STRIKES) {
+        const reason =
+          'Saída da tela da avaliação ou tentativa de cópia detectada mais de 2 vezes.';
+        try {
+          await setDoc(
+            respRef,
+            {
+              tabSwitches: nextSwitches,
+              cheatStrikes: nextCheatStrikes,
+              status: 'blocked',
+              blockedReason: reason,
+              blockedAt: nowIso,
+              lastActivityAt: nowIso,
+            },
+            { merge: true }
+          );
+        } catch (e) {
+          console.error('Erro ao bloquear por saída de tela:', e);
+        }
+
+        setIsBlocked(true);
+        setBlockedReason(reason);
+        setAlertModal({ open: false, title: '', message: '' });
+        navigateView('blocked');
+        return;
+      }
+
       try {
         await setDoc(
-          doc(db, 'exams', currentExam.id, 'responses', user.uid),
+          respRef,
           {
             tabSwitches: nextSwitches,
+            cheatStrikes: nextCheatStrikes,
             lastActivityAt: nowIso,
           },
           { merge: true }
@@ -452,7 +643,8 @@ export default function App() {
             status: 'in_progress',
             startedAt,
             tabSwitches: nextSwitches,
-            reloads,
+            copyAttempts: copyAttemptsRef.current,
+            reloads: reloadsRef.current,
           })
         );
       } catch {
@@ -462,7 +654,7 @@ export default function App() {
       setAlertModal({
         open: true,
         title: 'Atenção: Saída de Tela Detectada',
-        message: `Você saiu da tela da avaliação (${nextSwitches}ª ocorrência). Esse evento foi registrado automaticamente no painel do professor.`,
+        message: `Você saiu da tela da avaliação (${nextCheatStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Se tentar sair da tela ou copiar novamente após o limite, sua prova será bloqueada automaticamente.`,
       });
     };
 
@@ -479,7 +671,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [view, showAdminModal, currentExam, user, studentName, startedAt, reloads]);
+  }, [view, showAdminModal, currentExam, user, studentName, startedAt]);
 
   // ==========================================================================
   // AÇÕES DO ALUNO (GOOGLE + ANÔNIMO)
@@ -492,7 +684,7 @@ export default function App() {
     let extracted = cleaned;
     try {
       if (cleaned.includes('prova=')) {
-        const parsed = new URL(cleaned.startsWith('http') ? cleaned : `[https://x.com/$](https://x.com/$){cleaned}`);
+        const parsed = new URL(cleaned.startsWith('http') ? cleaned : `https://x.com/${cleaned}`);
         extracted = parsed.searchParams.get('prova') || cleaned;
       }
     } catch {
@@ -533,6 +725,34 @@ export default function App() {
     }
   };
 
+  const handleManualCheckUnlock = async () => {
+    if (!currentExam || !user) return;
+    setCheckingUnlock(true);
+    try {
+      const snap = await getDoc(doc(db, 'exams', currentExam.id, 'responses', user.uid));
+      if (snap.exists() && snap.data().status === 'in_progress') {
+        const data = snap.data();
+        cheatStrikesRef.current = Number(data.cheatStrikes || 0);
+        reloadStrikesRef.current = Number(data.reloadStrikes || 0);
+        setIsBlocked(false);
+        setBlockedReason('');
+        restoredExamRef.current = `${currentExam.id}:${user.uid}`;
+        navigateView('quiz');
+      } else {
+        setAlertModal({
+          open: true,
+          title: 'Ainda Bloqueada',
+          message:
+            'Seu professor ainda não desbloqueou sua avaliação. Avise o professor e tente novamente.',
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao verificar desbloqueio:', err);
+    } finally {
+      setCheckingUnlock(false);
+    }
+  };
+
   const startQuizForUser = async (activeUser, finalName, authMethod, studentEmail) => {
     const built = buildShuffledQuestions(currentExam.questions || []);
     const nowIso = new Date().toISOString();
@@ -550,7 +770,12 @@ export default function App() {
       questionOrder: built.questionOrder,
       optionOrders: built.optionOrders,
       tabSwitches: 0,
+      copyAttempts: 0,
       reloads: 0,
+      cheatStrikes: 0,
+      reloadStrikes: 0,
+      unlockCount: 0,
+      blockedReason: '',
       lastActivityAt: nowIso,
       timestamp: nowIso,
     };
@@ -568,6 +793,7 @@ export default function App() {
           status: 'in_progress',
           startedAt: nowIso,
           tabSwitches: 0,
+          copyAttempts: 0,
           reloads: 0,
         })
       );
@@ -580,11 +806,18 @@ export default function App() {
     setAnswers({});
     setCurrentQuestionIndex(0);
     setStartedAt(nowIso);
-    setReloads(0);
+    reloadsRef.current = 0;
     tabSwitchesRef.current = 0;
+    copyAttemptsRef.current = 0;
+    cheatStrikesRef.current = 0;
+    reloadStrikesRef.current = 0;
+    setReloads(0);
     setTabSwitches(0);
+    setCopyAttempts(0);
     setHasStarted(true);
     setHasFinished(false);
+    setIsBlocked(false);
+    setBlockedReason('');
     navigateView('quiz');
   };
 
@@ -692,7 +925,8 @@ export default function App() {
       setAlertModal({
         open: true,
         title: 'Aviso de Sincronização',
-        message: 'Não foi possível salvar esta marcação agora. Verifique sua internet ou se o professor encerrou a prova.',
+        message:
+          'Não foi possível salvar esta marcação agora. Verifique sua internet ou se a prova foi encerrada/bloqueada.',
       });
     }
   };
@@ -724,7 +958,8 @@ export default function App() {
           score: totalCorrect,
           answers,
           tabSwitches: tabSwitchesRef.current,
-          reloads,
+          copyAttempts: copyAttemptsRef.current,
+          reloads: reloadsRef.current,
           finishedAt: endIso,
           durationSeconds: elapsed,
           lastActivityAt: endIso,
@@ -742,7 +977,8 @@ export default function App() {
             status: 'finished',
             startedAt,
             tabSwitches: tabSwitchesRef.current,
-            reloads,
+            copyAttempts: copyAttemptsRef.current,
+            reloads: reloadsRef.current,
           })
         );
       } catch {
@@ -753,20 +989,22 @@ export default function App() {
       setFinishedAt(endIso);
       setDurationSeconds(elapsed);
       setHasFinished(true);
+      setIsBlocked(false);
       navigateView('results');
     } catch (err) {
       console.error('Erro ao finalizar prova:', err);
       setAlertModal({
         open: true,
         title: 'Erro ao Enviar',
-        message: 'Não foi possível enviar a prova. O professor pode ter encerrado o prazo ou a conexão caiu.',
+        message:
+          'Não foi possível enviar a prova. O professor pode ter encerrado o prazo ou a conexão caiu.',
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleCopyTrap = (e) => {
+  const handleCopyTrap = async (e) => {
     e.preventDefault();
     try {
       e.clipboardData.setData(
@@ -778,15 +1016,70 @@ export default function App() {
     } catch {
       // Ignora
     }
+
+    if (viewRef.current !== 'quiz' || showAdminModal || !currentExam || !user) return;
+    const nowMs = Date.now();
+    if (nowMs - lastCopyAtRef.current < 800) return;
+    lastCopyAtRef.current = nowMs;
+
+    const nextCopies = copyAttemptsRef.current + 1;
+    const nextCheatStrikes = cheatStrikesRef.current + 1;
+    copyAttemptsRef.current = nextCopies;
+    cheatStrikesRef.current = nextCheatStrikes;
+    setCopyAttempts(nextCopies);
+
+    const nowIso = new Date().toISOString();
+    const respRef = doc(db, 'exams', currentExam.id, 'responses', user.uid);
+
+    if (nextCheatStrikes > MAX_ALLOWED_STRIKES) {
+      const reason =
+        'Tentativa de copiar o conteúdo da avaliação ou sair da tela mais de 2 vezes.';
+      try {
+        await setDoc(
+          respRef,
+          {
+            copyAttempts: nextCopies,
+            cheatStrikes: nextCheatStrikes,
+            status: 'blocked',
+            blockedReason: reason,
+            blockedAt: nowIso,
+            lastActivityAt: nowIso,
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        console.error('Erro ao bloquear por tentativa de cópia:', err);
+      }
+      setIsBlocked(true);
+      setBlockedReason(reason);
+      setAlertModal({ open: false, title: '', message: '' });
+      navigateView('blocked');
+      return;
+    }
+
+    try {
+      await setDoc(
+        respRef,
+        {
+          copyAttempts: nextCopies,
+          cheatStrikes: nextCheatStrikes,
+          lastActivityAt: nowIso,
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.error('Erro ao salvar tentativa de cópia:', err);
+    }
+
     setAlertModal({
       open: true,
-      title: 'Ação Bloqueada',
-      message: 'Não é permitido copiar o conteúdo da avaliação.',
+      title: 'Ação Bloqueada: Tentativa de Cópia',
+      message: `Não é permitido copiar o conteúdo da avaliação (${nextCheatStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Se tentar colar novamente após o limite, sua prova será bloqueada automaticamente.`,
     });
   };
 
   // ==========================================================================
-  // AÇÕES DO PROFESSOR (LOGIN GOOGLE + GERADOR GEMINI + PROVAS + ANALYTICS)
+  // AÇÕES DO PROFESSOR (LOGIN GOOGLE + GERADOR GEMINI + PROVAS + DESBLOQUEIO)
   // ==========================================================================
 
   const fetchExamsList = async () => {
@@ -830,12 +1123,58 @@ export default function App() {
     }
   };
 
+  const handleUnlockStudent = async (resp) => {
+    if (!selectedExam || !resp?.id) return;
+    setUnlockingUid(resp.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const nextUnlockCount = Number(resp.unlockCount || 0) + 1;
+      await updateDoc(doc(db, 'exams', selectedExam.id, 'responses', resp.id), {
+        status: 'in_progress',
+        blockedReason: '',
+        cheatStrikes: 0,
+        reloadStrikes: 0,
+        unlockedAt: nowIso,
+        unlockCount: nextUnlockCount,
+        lastActivityAt: nowIso,
+      });
+
+      setExamResponses((prev) =>
+        prev.map((item) =>
+          item.id === resp.id
+            ? {
+                ...item,
+                status: 'in_progress',
+                blockedReason: '',
+                cheatStrikes: 0,
+                reloadStrikes: 0,
+                unlockedAt: nowIso,
+                unlockCount: nextUnlockCount,
+                lastActivityAt: nowIso,
+              }
+            : item
+        )
+      );
+    } catch (err) {
+      console.error('Erro ao desbloquear aluno:', err);
+      setAlertModal({
+        open: true,
+        title: 'Erro ao Desbloquear',
+        message: 'Não foi possível desbloquear este aluno. Tente atualizar os dados e repetir.',
+      });
+    } finally {
+      setUnlockingUid('');
+    }
+  };
+
   const handleFloatingAdminClick = () => {
     if (view === 'admin') {
       const nextView = !examId
         ? 'home'
         : hasFinished
         ? 'results'
+        : isBlocked
+        ? 'blocked'
         : hasStarted
         ? 'quiz'
         : 'login';
@@ -1096,13 +1435,14 @@ export default function App() {
 
   const analyticsData = useMemo(() => {
     if (!selectedExam) {
-      return { finished: [], inProgress: [], avgPercent: 0, passRate: 0, heatmap: [] };
+      return { finished: [], inProgress: [], blocked: [], avgPercent: 0, passRate: 0, heatmap: [] };
     }
     const questions = [...(selectedExam.questions || [])].sort((a, b) => Number(a.id) - Number(b.id));
     const totalQ = questions.length || 1;
 
     const finished = examResponses.filter((r) => r.status === 'finished' || !r.status);
     const inProgress = examResponses.filter((r) => r.status === 'in_progress');
+    const blocked = examResponses.filter((r) => r.status === 'blocked');
 
     const avgPercent =
       finished.length > 0
@@ -1137,7 +1477,7 @@ export default function App() {
       return { q, errors, errorRate, topDistractor };
     });
 
-    return { finished, inProgress, avgPercent, passRate, heatmap };
+    return { finished, inProgress, blocked, avgPercent, passRate, heatmap };
   }, [selectedExam, examResponses]);
 
   const handleExportCSV = () => {
@@ -1155,8 +1495,10 @@ export default function App() {
       'Acertos Totais',
       'Nota (%)',
       'Tempo de Prova (s)',
-      'Saídas de Tela (Anti-Cola)',
+      'Saídas de Tela',
+      'Tentativas de Cópia',
       'Recarregamentos (F5)',
+      'Desbloqueios pelo Professor',
       'Data e Hora',
     ];
     orderedQuestions.forEach((q) => {
@@ -1167,6 +1509,11 @@ export default function App() {
     const headerRow = headers.map(escapeCSV).join(';');
     const dataRows = examResponses.map((r) => {
       const isFin = r.status === 'finished' || !r.status;
+      const statusLabel = isFin
+        ? 'Finalizada'
+        : r.status === 'blocked'
+        ? 'Bloqueada'
+        : 'Em andamento / Abandonada';
       const notaPct = isFin
         ? ((Number(r.score || 0) / totalQ) * 100).toFixed(1).replace('.', ',')
         : '—';
@@ -1174,12 +1521,14 @@ export default function App() {
         r.studentName || 'Sem nome',
         r.authMethod === 'google' || r.studentEmail ? 'Google' : 'Anônimo',
         r.studentEmail || '—',
-        isFin ? 'Finalizada' : 'Em andamento / Abandonada',
+        statusLabel,
         isFin ? Number(r.score || 0) : '—',
         notaPct,
         isFin ? Number(r.durationSeconds || 0) : '—',
         Number(r.tabSwitches || 0),
+        Number(r.copyAttempts || 0),
         Number(r.reloads || 0),
+        Number(r.unlockCount || 0),
         formatDateTime(r.finishedAt || r.lastActivityAt || r.timestamp),
       ];
 
@@ -1242,7 +1591,7 @@ export default function App() {
                 : 'Plataforma de Avaliações Online'}
             </p>
           </div>
-          {view === 'quiz' && (
+          {(view === 'quiz' || view === 'blocked') && (
             <div className="text-xs sm:text-sm bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
               Aluno: <strong className="text-blue-300">{studentName}</strong>
             </div>
@@ -1306,7 +1655,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TELA DE LOGIN DO ALUNO (GOOGLE E/OU ANÔNIMO) */}
+        {/* TELA DE LOGIN DO ALUNO */}
         {view === 'login' && currentExam && (
           <div className="w-full max-w-md mx-auto bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200">
             <div className="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 mb-3">
@@ -1314,9 +1663,9 @@ export default function App() {
             </div>
             <h2 className="text-2xl font-bold text-slate-800 mb-2">{currentExam.title}</h2>
             <p className="text-sm text-slate-600 mb-6">
-              Esta avaliação possui <strong>{totalQuestionsCount} questões</strong>. Evite sair da
-              tela ou atualizar a página durante a prova, pois essas ações são registradas para o
-              professor.
+              Esta avaliação possui <strong>{totalQuestionsCount} questões</strong>. Não saia da
+              tela, não tente copiar nem atualize a página: após <strong>2 avisos</strong>, a prova
+              é <strong>bloqueada automaticamente</strong> e só o professor pode liberar.
             </p>
 
             {!currentExam.isOpen ? (
@@ -1433,6 +1782,55 @@ export default function App() {
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TELA DE AVALIAÇÃO BLOQUEADA (ANTI-COLA / ANTI-F5 > 2 VEZES) */}
+        {view === 'blocked' && currentExam && (
+          <div className="w-full max-w-lg mx-auto bg-white p-6 sm:p-8 rounded-2xl shadow-md border-2 border-red-200 text-center space-y-5">
+            <div className="w-16 h-16 rounded-full bg-red-100 text-red-700 flex items-center justify-center text-3xl mx-auto">
+              🚫
+            </div>
+            <div>
+              <span className="inline-block px-3 py-1 rounded-full bg-red-100 text-red-800 text-xs font-bold uppercase mb-2">
+                Avaliação Bloqueada
+              </span>
+              <h2 className="text-2xl font-bold text-slate-900">{studentName}</h2>
+            </div>
+
+            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800">
+              <strong>Motivo:</strong> {blockedReason}
+            </div>
+
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Suas respostas marcadas até o momento foram preservadas. Procure seu professor para
+              solicitar o desbloqueio no Painel Administrativo. Assim que ele liberar, esta tela
+              voltará automaticamente para a prova.
+            </p>
+
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="p-2.5 rounded-lg bg-slate-100 text-slate-700">
+                <div className="font-semibold">Saídas</div>
+                <div className="text-base font-bold text-slate-900">{tabSwitches}</div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-100 text-slate-700">
+                <div className="font-semibold">Cópias</div>
+                <div className="text-base font-bold text-slate-900">{copyAttempts}</div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-100 text-slate-700">
+                <div className="font-semibold">F5</div>
+                <div className="text-base font-bold text-slate-900">{reloads}</div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={checkingUnlock}
+              onClick={handleManualCheckUnlock}
+              className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-sm font-semibold cursor-pointer"
+            >
+              {checkingUnlock ? 'Verificando...' : 'Verificar se já foi desbloqueada'}
+            </button>
           </div>
         )}
 
@@ -1584,24 +1982,26 @@ export default function App() {
           </div>
         )}
 
-        {/* TELA DE RESULTADOS DO ALUNO */}
+        {/* TELA DE RESULTADOS DO ALUNO (SEM GABARITO DETALHADO) */}
         {view === 'results' && currentExam && (
-          <div className="w-full max-w-4xl mx-auto space-y-6">
-            <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200 text-center">
-              <div className="inline-block px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold mb-3">
-                AVALIAÇÃO FINALIZADA
+          <div className="w-full max-w-2xl mx-auto">
+            <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200 text-center space-y-6">
+              <div>
+                <div className="inline-block px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold mb-3">
+                  AVALIAÇÃO FINALIZADA
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mb-1">
+                  {studentName}
+                </h2>
+                {isLoggedWithGoogle && (
+                  <p className="text-xs text-slate-500 mb-1">{user.email}</p>
+                )}
+                <p className="text-sm text-slate-500">
+                  Enviada em {formatDateTime(finishedAt)} • Duração: {formatDuration(durationSeconds)}
+                </p>
               </div>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mb-1">
-                {studentName}
-              </h2>
-              {isLoggedWithGoogle && (
-                <p className="text-xs text-slate-500 mb-1">{user.email}</p>
-              )}
-              <p className="text-sm text-slate-500 mb-6">
-                Enviada em {formatDateTime(finishedAt)} • Duração: {formatDuration(durationSeconds)}
-              </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mx-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="p-4 rounded-xl bg-blue-50 border border-blue-100">
                   <div className="text-xs text-blue-700 font-semibold uppercase">Acertos</div>
                   <div className="text-2xl font-bold text-blue-900 mt-1">
@@ -1609,9 +2009,14 @@ export default function App() {
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-100">
-                  <div className="text-xs text-emerald-700 font-semibold uppercase">Aproveitamento</div>
+                  <div className="text-xs text-emerald-700 font-semibold uppercase">
+                    Aproveitamento
+                  </div>
                   <div className="text-2xl font-bold text-emerald-900 mt-1">
-                    {totalQuestionsCount > 0 ? ((score / totalQuestionsCount) * 100).toFixed(1) : '0.0'}%
+                    {totalQuestionsCount > 0
+                      ? ((score / totalQuestionsCount) * 100).toFixed(1)
+                      : '0.0'}
+                    %
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-100 border border-slate-200">
@@ -1621,59 +2026,11 @@ export default function App() {
                   </div>
                 </div>
               </div>
-            </div>
 
-            <div className="space-y-4">
-              <h3 className="text-lg font-bold text-slate-800">Conferência do Gabarito</h3>
-              {(shuffledQuestions.length > 0 ? shuffledQuestions : currentExam.questions || []).map(
-                (q, idx) => {
-                  const chosen = answers[q.id];
-                  const isCorrect = chosen === q.correctAnswer;
-                  return (
-                    <div
-                      key={q.id}
-                      className={`bg-white p-5 rounded-2xl border-l-4 shadow-sm ${
-                        isCorrect ? 'border-emerald-500' : 'border-red-500'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-sm font-bold text-slate-700">Questão {idx + 1}</span>
-                        <span
-                          className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-                            isCorrect ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
-                          }`}
-                        >
-                          {isCorrect ? 'Acertou' : 'Errou'}
-                        </span>
-                      </div>
-                      {q.baseText && (
-                        <p className="text-sm text-slate-600 mb-3 whitespace-pre-line">{q.baseText}</p>
-                      )}
-                      {q.visualSvg && q.visualSvg.trim() !== '' && (
-                        <div
-                          className="my-3 p-3 bg-white border border-slate-200 rounded-lg"
-                          dangerouslySetInnerHTML={{ __html: q.visualSvg }}
-                        />
-                      )}
-                      <p className="text-base font-semibold text-slate-900 mb-3">{q.question}</p>
-                      <div className="text-sm space-y-1">
-                        <p>
-                          <strong>Sua resposta:</strong>{' '}
-                          <span className={isCorrect ? 'text-emerald-700 font-medium' : 'text-red-700 font-medium'}>
-                            {chosen || 'Em branco'}
-                          </span>
-                        </p>
-                        {!isCorrect && (
-                          <p>
-                            <strong>Gabarito oficial:</strong>{' '}
-                            <span className="text-emerald-700 font-medium">{q.correctAnswer}</span>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                }
-              )}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-600">
+                Suas respostas foram registradas com sucesso no sistema. O gabarito detalhado fica
+                disponível exclusivamente com o professor.
+              </div>
             </div>
           </div>
         )}
@@ -1828,7 +2185,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ABA 2: CRIAR NOVA PROVA (GERADOR GEMINI INTEGRADO + PRÉVIA + JSON) */}
+            {/* ABA 2: CRIAR NOVA PROVA (GERADOR GEMINI INTEGRADO + PRÉVIA COM GABARITO PARA O PROFESSOR) */}
             {adminTab === 'create' && (
               <div className="space-y-6">
                 {createdExamLink && (
@@ -1847,7 +2204,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* BLOCO 1: GERADOR AUTOMÁTICO COM GEMINI */}
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-blue-200 space-y-4">
                   <div>
                     <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 mb-2">
@@ -1965,7 +2321,7 @@ export default function App() {
                         type="text"
                         value={aiExtraNotes}
                         onChange={(e) => setAiExtraNotes(e.target.value)}
-                        placeholder="Ex: Usar descritor D19 do SAEB, foco em interpretação de gráficos, sem questões muito longas..."
+                        placeholder="Ex: Usar descritor D19 do SAEB, foco em interpretação de gráficos..."
                         className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
@@ -1999,7 +2355,6 @@ export default function App() {
                   </form>
                 </div>
 
-                {/* BLOCO 2: REVISÃO E PUBLICAÇÃO DA PROVA GERADA (OU COLAGEM MANUAL DE JSON) */}
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -2010,7 +2365,7 @@ export default function App() {
                       </h3>
                       <p className="text-sm text-slate-600">
                         {previewExam
-                          ? 'Confira as questões abaixo, escolha o modo de entrada e publique para gerar o link.'
+                          ? 'Confira as questões e o gabarito (visível apenas aqui para você), escolha o modo de entrada e publique.'
                           : 'Gere uma prova acima com o Gemini ou abra o editor JSON para colar uma prova pronta.'}
                       </p>
                     </div>
@@ -2023,7 +2378,6 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* PRÉVIA VISUAL DAS QUESTÕES GERADAS */}
                   {previewExam && (
                     <div className="space-y-4 border-t border-slate-100 pt-4">
                       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
@@ -2144,7 +2498,7 @@ export default function App() {
               </div>
             )}
 
-            {/* ABA 3: ANALYTICS */}
+            {/* ABA 3: ANALYTICS + BOTÃO DE DESBLOQUEIO */}
             {adminTab === 'analytics' && selectedExam && (
               <div className="space-y-6">
                 <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
@@ -2208,10 +2562,15 @@ export default function App() {
                   </div>
                   <div className="bg-white p-5 rounded-2xl border border-slate-200">
                     <div className="text-xs font-semibold text-slate-500 uppercase">
-                      Em Andamento / Abandonadas
+                      Em Andamento / Bloqueadas
                     </div>
-                    <div className="text-3xl font-bold text-amber-600 mt-1">
-                      {analyticsData.inProgress.length}
+                    <div className="text-3xl font-bold text-amber-600 mt-1 flex items-baseline gap-2">
+                      <span>{analyticsData.inProgress.length + analyticsData.blocked.length}</span>
+                      {analyticsData.blocked.length > 0 && (
+                        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                          {analyticsData.blocked.length} bloqueada(s)
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2250,7 +2609,7 @@ export default function App() {
                   <h4 className="text-base font-bold text-slate-900 mb-4">
                     Relatório Individual ({examResponses.length} registros)
                   </h4>
-                  <table className="w-full text-left text-sm border-collapse min-w-[880px]">
+                  <table className="w-full text-left text-sm border-collapse min-w-[980px]">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
                         <th className="py-2.5 px-2">Aluno</th>
@@ -2259,26 +2618,36 @@ export default function App() {
                         <th className="py-2.5 px-2">Nota</th>
                         <th className="py-2.5 px-2">Tempo</th>
                         <th className="py-2.5 px-2">Saídas</th>
+                        <th className="py-2.5 px-2">Cópias</th>
                         <th className="py-2.5 px-2">F5</th>
                         <th className="py-2.5 px-2">Data/Hora</th>
-                        <th className="py-2.5 px-2 text-right">Ação</th>
+                        <th className="py-2.5 px-2 text-right">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {examResponses.map((resp) => {
                         const isFin = resp.status === 'finished' || !resp.status;
+                        const isBlk = resp.status === 'blocked';
                         const totalQ = selectedExam.questions?.length || 1;
                         const fastAlert =
                           isFin && resp.durationSeconds > 0 && resp.durationSeconds < totalQ * 15;
                         const usedGoogle = resp.authMethod === 'google' || Boolean(resp.studentEmail);
                         return (
-                          <tr key={resp.id} className="hover:bg-slate-50">
+                          <tr
+                            key={resp.id}
+                            className={isBlk ? 'bg-red-50/50 hover:bg-red-50' : 'hover:bg-slate-50'}
+                          >
                             <td className="py-3 px-2">
                               <div className="font-medium text-slate-900">
                                 {resp.studentName || 'Sem nome'}
                               </div>
                               {resp.studentEmail && (
                                 <div className="text-xs text-slate-500">{resp.studentEmail}</div>
+                              )}
+                              {isBlk && resp.blockedReason && (
+                                <div className="text-[11px] text-red-700 font-medium mt-0.5">
+                                  {resp.blockedReason}
+                                </div>
                               )}
                             </td>
                             <td className="py-3 px-2">
@@ -2297,10 +2666,12 @@ export default function App() {
                                 className={`text-xs font-bold px-2 py-0.5 rounded-full ${
                                   isFin
                                     ? 'bg-emerald-100 text-emerald-800'
+                                    : isBlk
+                                    ? 'bg-red-100 text-red-800'
                                     : 'bg-amber-100 text-amber-800'
                                 }`}
                               >
-                                {isFin ? 'Finalizada' : 'Em andamento'}
+                                {isFin ? 'Finalizada' : isBlk ? 'Bloqueada' : 'Em andamento'}
                               </span>
                             </td>
                             <td className="py-3 px-2 font-semibold">
@@ -2339,6 +2710,17 @@ export default function App() {
                             <td className="py-3 px-2">
                               <span
                                 className={
+                                  (resp.copyAttempts || 0) > 0
+                                    ? 'px-2 py-0.5 rounded bg-red-100 text-red-800 font-bold text-xs'
+                                    : 'text-slate-600'
+                                }
+                              >
+                                {resp.copyAttempts || 0}
+                              </span>
+                            </td>
+                            <td className="py-3 px-2">
+                              <span
+                                className={
                                   (resp.reloads || 0) > 0
                                     ? 'px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-xs'
                                     : 'text-slate-600'
@@ -2351,20 +2733,32 @@ export default function App() {
                               {formatDateTime(resp.finishedAt || resp.lastActivityAt || resp.timestamp)}
                             </td>
                             <td className="py-3 px-2 text-right">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedResponseModal(resp)}
-                                className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold cursor-pointer"
-                              >
-                                Ver Prova
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                {isBlk && (
+                                  <button
+                                    type="button"
+                                    disabled={unlockingUid === resp.id}
+                                    onClick={() => handleUnlockStudent(resp)}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white text-xs font-semibold cursor-pointer"
+                                  >
+                                    {unlockingUid === resp.id ? 'Liberando...' : '🔓 Desbloquear'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedResponseModal(resp)}
+                                  className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold cursor-pointer"
+                                >
+                                  Ver Prova
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
                       })}
                       {examResponses.length === 0 && (
                         <tr>
-                          <td colSpan={9} className="py-8 text-center text-slate-400">
+                          <td colSpan={10} className="py-8 text-center text-slate-400">
                             Nenhuma resposta registrada nesta prova ainda.
                           </td>
                         </tr>
@@ -2467,8 +2861,10 @@ export default function App() {
                   {selectedResponseModal.studentEmail
                     ? `${selectedResponseModal.studentEmail} • `
                     : 'Acesso Anônimo • '}
-                  Saídas: {selectedResponseModal.tabSwitches || 0} • F5:{' '}
-                  {selectedResponseModal.reloads || 0}
+                  Saídas: {selectedResponseModal.tabSwitches || 0} • Cópias:{' '}
+                  {selectedResponseModal.copyAttempts || 0} • F5:{' '}
+                  {selectedResponseModal.reloads || 0} • Desbloqueios:{' '}
+                  {selectedResponseModal.unlockCount || 0}
                 </p>
               </div>
               <button
