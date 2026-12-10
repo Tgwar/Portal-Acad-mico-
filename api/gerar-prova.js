@@ -10,10 +10,10 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Token de autenticação do professor não enviado.' });
     }
 
-    const firebaseApiKey = process.env.FIREBASE_API_KEY;
-    const teacherEmail = (process.env.TEACHER_EMAIL || '').trim().toLowerCase();
-    const geminiApiKey = process.env.GEMINI_API_KEY;
-    const geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+const firebaseApiKey = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim();
+const teacherEmailEnv = (process.env.TEACHER_EMAIL || process.env.VITE_TEACHER_EMAIL || '').trim().toLowerCase();
+const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+const geminiModel = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
 
     if (!firebaseApiKey || !teacherEmail || !geminiApiKey) {
       return res.status(500).json({
