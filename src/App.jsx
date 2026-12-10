@@ -197,7 +197,7 @@ const SAMPLE_EXAM_JSON = JSON.stringify(
         baseText:
           'Um estacionamento cobra uma taxa fixa de R$ 8,00 pela entrada mais R$ 4,00 por hora de permanência. O gráfico abaixo representa o valor total pago y (em reais) em função do tempo x (em horas).',
         visualSvg:
-          "<svg viewBox='0 0 420 190' class='w-full max-w-lg mx-auto h-auto' aria-hidden='true' xmlns='[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)'><rect width='420' height='190' fill='#ffffff'/><line x1='55' y1='155' x2='380' y2='155' stroke='#334155' stroke-width='2'/><line x1='55' y1='155' x2='55' y2='20' stroke='#334155' stroke-width='2'/><line x1='55' y1='125' x2='315' y2='35' stroke='#2563eb' stroke-width='3'/><circle cx='55' cy='125' r='4' fill='#1e40af'/><circle cx='185' cy='80' r='4' fill='#1e40af'/><line x1='185' y1='80' x2='185' y2='155' stroke='#94a3b8' stroke-dasharray='4,4'/><line x1='55' y1='80' x2='185' y2='80' stroke='#94a3b8' stroke-dasharray='4,4'/><text x='30' y='129' font-size='12' fill='#0f172a'>8</text><text x='24' y='84' font-size='12' fill='#0f172a'>20</text><text x='181' y='172' font-size='12' fill='#0f172a'>3</text><text x='345' y='172' font-size='12' font-weight='bold' fill='#0f172a'>x (h)</text><text x='14' y='28' font-size='12' font-weight='bold' fill='#0f172a'>y (R$)</text></svg>",
+          "<svg viewBox='0 0 420 190' class='w-full max-w-lg mx-auto h-auto' aria-hidden='true' xmlns='http://www.w3.org/2000/svg'><rect width='420' height='190' fill='#ffffff'/><line x1='55' y1='155' x2='380' y2='155' stroke='#334155' stroke-width='2'/><line x1='55' y1='155' x2='55' y2='20' stroke='#334155' stroke-width='2'/><line x1='55' y1='125' x2='315' y2='35' stroke='#2563eb' stroke-width='3'/><circle cx='55' cy='125' r='4' fill='#1e40af'/><circle cx='185' cy='80' r='4' fill='#1e40af'/><line x1='185' y1='80' x2='185' y2='155' stroke='#94a3b8' stroke-dasharray='4,4'/><line x1='55' y1='80' x2='185' y2='80' stroke='#94a3b8' stroke-dasharray='4,4'/><text x='30' y='129' font-size='12' fill='#0f172a'>8</text><text x='24' y='84' font-size='12' fill='#0f172a'>20</text><text x='181' y='172' font-size='12' fill='#0f172a'>3</text><text x='345' y='172' font-size='12' font-weight='bold' fill='#0f172a'>x (h)</text><text x='14' y='28' font-size='12' font-weight='bold' fill='#0f172a'>y (R$)</text></svg>",
         visualSupport: '',
         question:
           'Se um motorista permanecer nesse estacionamento por 5 horas, qual será o valor total a pagar?',
@@ -225,7 +225,7 @@ const SAMPLE_AEE_EXAM_JSON = JSON.stringify(
         baseText:
           'Lucas vai cercar uma horta retangular no quintal. Os lados maiores medem 6 metros e os lados menores medem 4 metros.',
         visualSvg:
-          "<svg viewBox='0 0 460 180' class='w-full max-w-xl mx-auto h-auto' aria-hidden='true' xmlns='[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)'><rect width='460' height='180' fill='#ffffff'/><rect x='110' y='40' width='240' height='100' fill='#ecfdf5' stroke='#0f172a' stroke-width='3' rx='4'/><text x='230' y='30' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>6 m</text><text x='230' y='162' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>6 m</text><text x='86' y='96' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>4 m</text><text x='374' y='96' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>4 m</text><text x='230' y='98' text-anchor='middle' font-size='22'>🌱 Horta 🌱</text></svg>",
+          "<svg viewBox='0 0 460 180' class='w-full max-w-xl mx-auto h-auto' aria-hidden='true' xmlns='http://www.w3.org/2000/svg'><rect width='460' height='180' fill='#ffffff'/><rect x='110' y='40' width='240' height='100' fill='#ecfdf5' stroke='#0f172a' stroke-width='3' rx='4'/><text x='230' y='30' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>6 m</text><text x='230' y='162' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>6 m</text><text x='86' y='96' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>4 m</text><text x='374' y='96' text-anchor='middle' font-size='16' font-weight='bold' fill='#0f172a'>4 m</text><text x='230' y='98' text-anchor='middle' font-size='22'>🌱 Horta 🌱</text></svg>",
         visualSupport: '📏 Lados da horta: 6 m + 6 m + 4 m + 4 m | 🎯 Achar o total de cerca (perímetro)',
         question: 'Quantos metros de cerca Lucas precisa comprar para contornar toda a horta?',
         hint: 'Passo 1: Some os dois lados de 6 m (6 + 6). Passo 2: Some os dois lados de 4 m (4 + 4). Passo 3: Junte os dois resultados.',
@@ -733,6 +733,7 @@ export default function App() {
   const [aiSvgMode, setAiSvgMode] = useState('auto');
   const [aiExtraNotes, setAiExtraNotes] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
+  const [swappingIndex, setSwappingIndex] = useState(null);
   const [aiGenError, setAiGenError] = useState('');
   const [showJsonEditor, setShowJsonEditor] = useState(false);
 
@@ -1337,7 +1338,7 @@ export default function App() {
     let extracted = cleaned;
     try {
       if (cleaned.includes('prova=')) {
-        const parsed = new URL(cleaned.startsWith('http') ? cleaned : `[https://x.com/$](https://x.com/$){cleaned}`);
+        const parsed = new URL(cleaned.startsWith('http') ? cleaned : `https://x.com/${cleaned}`);
         extracted = parsed.searchParams.get('prova') || cleaned;
       }
     } catch {
@@ -2149,6 +2150,49 @@ export default function App() {
       );
     } finally {
       setAiGenerating(false);
+    }
+  };
+
+  const handleSwapQuestionWithGemini = async (idx, oldQuestion) => {
+    if (!auth.currentUser || !jsonInput.trim()) return;
+    setSwappingIndex(idx);
+    setAiGenError('');
+    try {
+      const idToken = await auth.currentUser.getIdToken(true);
+      const parsed = JSON.parse(jsonInput);
+      const resp = await fetch('/api/trocar-questao', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          subject: parsed.subject || aiSubject,
+          grade: parsed.grade || aiGrade,
+          topic: aiTopic || parsed.title || parsed.subject,
+          standard: parsed.standard || aiStandard,
+          questionNumber: oldQuestion?.id ?? idx + 1,
+          oldQuestionText: oldQuestion?.question || '',
+          isAdapted: Boolean(forceAdaptedOnSave || parsed.isAdapted || aiIsAdapted),
+          includeSvg: aiSvgMode,
+        }),
+      });
+
+      const data = await resp.json();
+      if (!resp.ok || !data?.question) {
+        setAiGenError(data?.error || 'Não foi possível trocar esta questão agora.');
+        return;
+      }
+
+      const updatedQuestions = [...parsed.questions];
+      updatedQuestions[idx] = { ...data.question, id: oldQuestion?.id ?? idx + 1 };
+      const updatedExam = { ...parsed, questions: updatedQuestions };
+      setJsonInput(JSON.stringify(updatedExam, null, 2));
+    } catch (err) {
+      console.error('Erro ao trocar questão:', err);
+      setAiGenError('Erro ao comunicar com o Gemini para trocar a questão.');
+    } finally {
+      setSwappingIndex(null);
     }
   };
 
@@ -3527,7 +3571,7 @@ export default function App() {
                     </div>
                   </div>
 
-{/* SELETOR DE MODO: REGULAR vs ADAPTADA AEE */}
+                  {/* SELETOR DE MODO: REGULAR vs ADAPTADA AEE */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
                       type="button"
@@ -3766,8 +3810,18 @@ export default function App() {
                             key={q.id || idx}
                             className="p-4 rounded-xl border border-slate-200 bg-white space-y-2"
                           >
-                            <div className="text-xs font-bold text-slate-500 uppercase">
-                              Questão {idx + 1}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-500 uppercase">
+                                Questão {idx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={swappingIndex !== null}
+                                onClick={() => handleSwapQuestionWithGemini(idx, q)}
+                                className="px-3 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 text-xs font-semibold cursor-pointer"
+                              >
+                                {swappingIndex === idx ? 'Trocando...' : '🔄 Trocar Questão'}
+                              </button>
                             </div>
                             {q.baseText && (
                               <p className="text-sm text-slate-600 whitespace-pre-line">
