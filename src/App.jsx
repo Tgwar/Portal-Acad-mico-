@@ -555,6 +555,9 @@ const printStudentExamReport = (student, exam) => {
 
   <main>${questionsHtml}</main>
 
+  ${
+    isAdapted
+      ? `
   <footer class="footer-pei">
     <strong>Observações Pedagógicas / Parecer do AEE:</strong>
     <div class="line"></div>
@@ -564,7 +567,14 @@ const printStudentExamReport = (student, exam) => {
       <div class="sig-col">Assinatura do Professor Regente</div>
       <div class="sig-col">Assinatura do Professor Mediador / AEE</div>
     </div>
-  </footer>
+  </footer>`
+      : `
+  <footer class="footer-pei">
+    <div class="sig-row" style="justify-content: center;">
+      <div class="sig-col" style="flex: 0 1 50%;">Assinatura do Professor Regente</div>
+    </div>
+  </footer>`
+  }
 </body>
 </html>`;
 
