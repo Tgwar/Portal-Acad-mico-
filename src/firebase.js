@@ -10,7 +10,7 @@ export const STUDENT_DOMAIN = '@aluno.educa.go.gov.br';
 
 // Recoloque aqui os dados reais do seu projeto Firebase
 const firebaseConfig = {
-  apiKey: "AIzaSyCMNsA5v8iMwsmHaRj_3IgiEboFSPBkrGYI",
+  apiKey: "AIzaSyCMNsA5v8iMwsmHaRj_3IgiEboFSPBkrGY",
   authDomain: "portal-academico-e55ff.firebaseapp.com",
   projectId: "portal-academico-e55ff",
   storageBucket: "portal-academico-e55ff.firebasestorage.app",
