@@ -131,7 +131,7 @@ const SAMPLE_EXAM_JSON = JSON.stringify(
         baseText:
           'Um estacionamento cobra uma taxa fixa de R$ 8,00 pela entrada mais R$ 4,00 por hora de permanência. O gráfico abaixo representa o valor total pago y (em reais) em função do tempo x (em horas).',
         visualSvg:
-          "<svg viewBox='0 0 420 190' class='w-full max-w-lg mx-auto h-auto' xmlns='http://www.w3.org/2000/svg'><rect width='420' height='190' fill='#ffffff'/><line x1='55' y1='155' x2='380' y2='155' stroke='#334155' stroke-width='2'/><line x1='55' y1='155' x2='55' y2='20' stroke='#334155' stroke-width='2'/><line x1='55' y1='125' x2='315' y2='35' stroke='#2563eb' stroke-width='3'/><circle cx='55' cy='125' r='4' fill='#1e40af'/><circle cx='185' cy='80' r='4' fill='#1e40af'/><line x1='185' y1='80' x2='185' y2='155' stroke='#94a3b8' stroke-dasharray='4,4'/><line x1='55' y1='80' x2='185' y2='80' stroke='#94a3b8' stroke-dasharray='4,4'/><text x='30' y='129' font-size='12' fill='#0f172a'>8</text><text x='24' y='84' font-size='12' fill='#0f172a'>20</text><text x='181' y='172' font-size='12' fill='#0f172a'>3</text><text x='345' y='172' font-size='12' font-weight='bold' fill='#0f172a'>x (h)</text><text x='14' y='28' font-size='12' font-weight='bold' fill='#0f172a'>y (R$)</text></svg>",
+          "<svg viewBox='0 0 420 190' class='w-full max-w-lg mx-auto h-auto' xmlns='[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)'><rect width='420' height='190' fill='#ffffff'/><line x1='55' y1='155' x2='380' y2='155' stroke='#334155' stroke-width='2'/><line x1='55' y1='155' x2='55' y2='20' stroke='#334155' stroke-width='2'/><line x1='55' y1='125' x2='315' y2='35' stroke='#2563eb' stroke-width='3'/><circle cx='55' cy='125' r='4' fill='#1e40af'/><circle cx='185' cy='80' r='4' fill='#1e40af'/><line x1='185' y1='80' x2='185' y2='155' stroke='#94a3b8' stroke-dasharray='4,4'/><line x1='55' y1='80' x2='185' y2='80' stroke='#94a3b8' stroke-dasharray='4,4'/><text x='30' y='129' font-size='12' fill='#0f172a'>8</text><text x='24' y='84' font-size='12' fill='#0f172a'>20</text><text x='181' y='172' font-size='12' fill='#0f172a'>3</text><text x='345' y='172' font-size='12' font-weight='bold' fill='#0f172a'>x (h)</text><text x='14' y='28' font-size='12' font-weight='bold' fill='#0f172a'>y (R$)</text></svg>",
         question:
           'Se um motorista permanecer nesse estacionamento por 5 horas, qual será o valor total a pagar?',
         options: ['R$ 20,00', 'R$ 24,00', 'R$ 28,00', 'R$ 32,00', 'R$ 44,00'],
@@ -217,6 +217,18 @@ export default function App() {
   const [copiedExamId, setCopiedExamId] = useState('');
   const [examToDelete, setExamToDelete] = useState(null);
 
+  // Estados do Gerador Integrado com Gemini
+  const [aiSubject, setAiSubject] = useState('Matemática');
+  const [aiGrade, setAiGrade] = useState('1ª Série EM');
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiStandard, setAiStandard] = useState('ENEM');
+  const [aiCount, setAiCount] = useState(5);
+  const [aiSvgMode, setAiSvgMode] = useState('auto');
+  const [aiExtraNotes, setAiExtraNotes] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiGenError, setAiGenError] = useState('');
+  const [showJsonEditor, setShowJsonEditor] = useState(false);
+
   // Analytics
   const [selectedExam, setSelectedExam] = useState(null);
   const [examResponses, setExamResponses] = useState([]);
@@ -230,6 +242,20 @@ export default function App() {
       user.email.toLowerCase() === TEACHER_EMAIL.trim().toLowerCase()
   );
 
+  // Prévia visual automática do JSON preenchido
+  const previewExam = useMemo(() => {
+    if (!jsonInput.trim()) return null;
+    try {
+      const parsed = JSON.parse(jsonInput);
+      if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+        return parsed;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, [jsonInput]);
+
   const navigateView = (next) => {
     viewRef.current = next;
     setView(next);
@@ -239,7 +265,7 @@ export default function App() {
     viewRef.current = view;
   }, [view]);
 
-  // 1. Listener de autenticação (sem forçar login anônimo antes da hora)
+  // 1. Listener de autenticação
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser || null);
@@ -248,7 +274,7 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // 2. Carrega a prova pela URL (?prova=ID) e restaura sessão se já iniciada (Anti-F5)
+  // 2. Carrega prova pela URL (?prova=ID) e restaura sessão (Anti-F5)
   useEffect(() => {
     if (!authReady) return;
     if (viewRef.current === 'admin' || isStartingRef.current) return;
@@ -466,7 +492,7 @@ export default function App() {
     let extracted = cleaned;
     try {
       if (cleaned.includes('prova=')) {
-        const parsed = new URL(cleaned.startsWith('http') ? cleaned : `https://x.com/${cleaned}`);
+        const parsed = new URL(cleaned.startsWith('http') ? cleaned : `[https://x.com/$](https://x.com/$){cleaned}`);
         extracted = parsed.searchParams.get('prova') || cleaned;
       }
     } catch {
@@ -760,7 +786,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // AÇÕES DO PROFESSOR (LOGIN GOOGLE + PROVAS + ANALYTICS)
+  // AÇÕES DO PROFESSOR (LOGIN GOOGLE + GERADOR GEMINI + PROVAS + ANALYTICS)
   // ==========================================================================
 
   const fetchExamsList = async () => {
@@ -851,7 +877,7 @@ export default function App() {
       if (err?.code !== 'auth/popup-closed-by-user') {
         console.error('Erro no login Google do professor:', err);
         setAdminError(
-          'Não foi possível entrar com o Google. Lembre-se de cadastrar o endereço do site em Authentication > Configurações > Domínios autorizados no Firebase.'
+          'Não foi possível entrar com o Google. Lembre-se de cadastrar o endereço do site em Authentication - Configurações - Domínios autorizados no Firebase.'
         );
       }
     } finally {
@@ -872,6 +898,61 @@ export default function App() {
     }
   };
 
+  const handleGenerateWithGemini = async (e) => {
+    e.preventDefault();
+    setAiGenError('');
+    setJsonError('');
+    setCreatedExamLink('');
+
+    if (!aiSubject.trim() || !aiGrade.trim() || !aiTopic.trim()) {
+      setAiGenError('Preencha Disciplina, Série/Ano e Tema para gerar a prova.');
+      return;
+    }
+
+    if (!auth.currentUser) {
+      setAiGenError('Sua sessão expirou. Saia e entre novamente como professor.');
+      return;
+    }
+
+    setAiGenerating(true);
+    try {
+      const idToken = await auth.currentUser.getIdToken(true);
+      const resp = await fetch('/api/gerar-prova', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          subject: aiSubject.trim(),
+          grade: aiGrade.trim(),
+          topic: aiTopic.trim(),
+          standard: aiStandard,
+          questionCount: Number(aiCount) || 5,
+          includeSvg: aiSvgMode,
+          customInstructions: aiExtraNotes.trim(),
+        }),
+      });
+
+      const data = await resp.json();
+      if (!resp.ok) {
+        setAiGenError(data?.error || 'Não foi possível gerar a prova agora.');
+        return;
+      }
+
+      if (data?.exam) {
+        setJsonInput(JSON.stringify(data.exam, null, 2));
+      }
+    } catch (err) {
+      console.error('Erro ao chamar /api/gerar-prova:', err);
+      setAiGenError(
+        'Não foi possível conectar ao gerador. Verifique se o arquivo api/gerar-prova.js foi salvo no GitHub e publicado na Vercel.'
+      );
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
   const handleCreateExamFromJson = async (e) => {
     e.preventDefault();
     setJsonError('');
@@ -881,23 +962,23 @@ export default function App() {
     try {
       parsed = JSON.parse(jsonInput);
     } catch {
-      setJsonError('O texto colado não é um JSON válido. Verifique vírgulas e aspas.');
+      setJsonError('O texto do JSON não é válido. Gere novamente ou verifique vírgulas e aspas.');
       return;
     }
 
     if (!parsed.title || !parsed.subject || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
-      setJsonError('O JSON precisa conter "title", "subject" e um array "questions" com pelo menos 1 questão.');
+      setJsonError('A prova precisa conter título, disciplina e pelo menos 1 questão.');
       return;
     }
 
     for (let i = 0; i < parsed.questions.length; i++) {
       const q = parsed.questions[i];
       if (!q.question || !Array.isArray(q.options) || q.options.length < 2 || !q.correctAnswer) {
-        setJsonError(`A questão ${i + 1} está incompleta (precisa de "question", "options" e "correctAnswer").`);
+        setJsonError(`A questão ${i + 1} está incompleta (precisa de enunciado, opções e gabarito).`);
         return;
       }
       if (!q.options.includes(q.correctAnswer)) {
-        setJsonError(`Na questão ${i + 1}, "correctAnswer" precisa ser exatamente igual a uma das opções de "options".`);
+        setJsonError(`Na questão ${i + 1}, o gabarito precisa ser exatamente igual a uma das opções.`);
         return;
       }
     }
@@ -1627,6 +1708,7 @@ export default function App() {
                   onClick={() => {
                     setAdminTab('create');
                     setJsonError('');
+                    setAiGenError('');
                     setCreatedExamLink('');
                   }}
                   className={`px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer ${
@@ -1635,7 +1717,7 @@ export default function App() {
                       : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
                   }`}
                 >
-                  + Nova Prova (JSON)
+                  + Nova Prova (IA)
                 </button>
                 <button
                   type="button"
@@ -1662,7 +1744,7 @@ export default function App() {
                       onClick={() => setAdminTab('create')}
                       className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl cursor-pointer"
                     >
-                      Criar Primeira Prova
+                      Criar Primeira Prova com IA
                     </button>
                   </div>
                 ) : (
@@ -1746,27 +1828,11 @@ export default function App() {
               </div>
             )}
 
-            {/* ABA 2: CRIAR NOVA PROVA */}
+            {/* ABA 2: CRIAR NOVA PROVA (GERADOR GEMINI INTEGRADO + PRÉVIA + JSON) */}
             {adminTab === 'create' && (
-              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900">Importar Nova Prova via JSON</h3>
-                    <p className="text-sm text-slate-600">
-                      Cole o JSON gerado pela IA para qualquer matéria (com ou sem desenhos SVG).
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setJsonInput(SAMPLE_EXAM_JSON)}
-                    className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-                  >
-                    Carregar Exemplo de Teste
-                  </button>
-                </div>
-
+              <div className="space-y-6">
                 {createdExamLink && (
-                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                  <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2 shadow-sm">
                     <p className="text-sm font-bold text-emerald-800">Prova publicada com sucesso!</p>
                     <p className="text-xs text-emerald-900 break-all">
                       Link para enviar aos alunos: <strong>{createdExamLink}</strong>
@@ -1781,62 +1847,300 @@ export default function App() {
                   </div>
                 )}
 
-                {jsonError && (
-                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
-                    {jsonError}
+                {/* BLOCO 1: GERADOR AUTOMÁTICO COM GEMINI */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-blue-200 space-y-4">
+                  <div>
+                    <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 mb-2">
+                      GERADOR INTEGRADO COM GEMINI
+                    </span>
+                    <h3 className="text-lg font-bold text-slate-900">
+                      Elaborar Prova Automaticamente
+                    </h3>
+                    <p className="text-sm text-slate-600">
+                      Gera questões contextualizadas no padrão ENEM ou SAEB/IDEB com distratores da
+                      TRI, desenhos vetoriais em SVG quando necessário e armadilha anti-IA.
+                    </p>
                   </div>
-                )}
 
-                <form onSubmit={handleCreateExamFromJson} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {aiGenError && (
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+                      {aiGenError}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleGenerateWithGemini} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Disciplina
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={aiSubject}
+                          onChange={(e) => setAiSubject(e.target.value)}
+                          placeholder="Ex: Matemática, História, Biologia..."
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Série / Ano
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={aiGrade}
+                          onChange={(e) => setAiGrade(e.target.value)}
+                          placeholder="Ex: 7º ano EF, 3ª série EM"
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Padrão da Avaliação
+                        </label>
+                        <select
+                          value={aiStandard}
+                          onChange={(e) => setAiStandard(e.target.value)}
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          <option value="ENEM">ENEM (Ensino Médio - 5 opções)</option>
+                          <option value="IDEB">SAEB / IDEB (Fundamental - 4 opções)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="sm:col-span-1">
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Tema / Conteúdo
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={aiTopic}
+                          onChange={(e) => setAiTopic(e.target.value)}
+                          placeholder="Ex: Função do 1º grau, Porcentagem..."
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Quantidade de Questões
+                        </label>
+                        <select
+                          value={aiCount}
+                          onChange={(e) => setAiCount(Number(e.target.value))}
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          {[3, 4, 5, 6, 8, 10, 12, 15].map((n) => (
+                            <option key={n} value={n}>
+                              {n} questões
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Figuras / Gráficos (SVG)
+                        </label>
+                        <select
+                          value={aiSvgMode}
+                          onChange={(e) => setAiSvgMode(e.target.value)}
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          <option value="auto">Automático (só quando enriquecer)</option>
+                          <option value="always">Incluir gráficos/figuras na maioria</option>
+                          <option value="never">Somente texto (sem figuras)</option>
+                        </select>
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Código personalizado para o link (opcional)
+                        Instruções extras (opcional)
                       </label>
                       <input
                         type="text"
-                        value={customSlugInput}
-                        onChange={(e) => setCustomSlugInput(e.target.value)}
-                        placeholder="Ex: hist-8a-bimestre1"
+                        value={aiExtraNotes}
+                        onChange={(e) => setAiExtraNotes(e.target.value)}
+                        placeholder="Ex: Usar descritor D19 do SAEB, foco em interpretação de gráficos, sem questões muito longas..."
                         className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Como os alunos podem entrar nesta prova?
-                      </label>
-                      <select
-                        value={newExamAuthMode}
-                        onChange={(e) => setNewExamAuthMode(e.target.value)}
-                        className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="submit"
+                        disabled={aiGenerating}
+                        className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-semibold cursor-pointer flex items-center gap-2"
                       >
-                        <option value="both">Google e Nome (os dois liberados)</option>
-                        <option value="google">Somente Conta Google</option>
-                        <option value="anonymous">Somente Nome Completo (Anônimo)</option>
-                      </select>
+                        {aiGenerating ? (
+                          <>
+                            <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin inline-block" />
+                            <span>Elaborando questões com o Gemini...</span>
+                          </>
+                        ) : (
+                          <span>✨ Gerar Prova com Gemini</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setJsonInput(SAMPLE_EXAM_JSON);
+                          setShowJsonEditor(false);
+                        }}
+                        className="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                      >
+                        Carregar Exemplo de Teste
+                      </button>
                     </div>
+                  </form>
+                </div>
+
+                {/* BLOCO 2: REVISÃO E PUBLICAÇÃO DA PROVA GERADA (OU COLAGEM MANUAL DE JSON) */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-bold text-slate-900">
+                        {previewExam
+                          ? `Revisão da Prova (${previewExam.questions.length} questões prontas)`
+                          : 'Ou Cole um JSON Manualmente'}
+                      </h3>
+                      <p className="text-sm text-slate-600">
+                        {previewExam
+                          ? 'Confira as questões abaixo, escolha o modo de entrada e publique para gerar o link.'
+                          : 'Gere uma prova acima com o Gemini ou abra o editor JSON para colar uma prova pronta.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowJsonEditor((v) => !v)}
+                      className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                    >
+                      {showJsonEditor ? 'Ocultar Editor JSON' : 'Abrir / Editar JSON'}
+                    </button>
                   </div>
 
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">
-                      JSON da Avaliação
-                    </label>
-                    <textarea
-                      rows={14}
-                      value={jsonInput}
-                      onChange={(e) => setJsonInput(e.target.value)}
-                      placeholder='Cole aqui o bloco { "title": "...", "subject": "...", "questions": [...] }'
-                      className="w-full p-3 border border-slate-300 rounded-xl font-mono text-xs bg-slate-50 text-slate-900 select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  </div>
+                  {/* PRÉVIA VISUAL DAS QUESTÕES GERADAS */}
+                  {previewExam && (
+                    <div className="space-y-4 border-t border-slate-100 pt-4">
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="text-xs font-bold text-blue-700 uppercase">
+                          {previewExam.subject} • {previewExam.grade} • Padrão{' '}
+                          {previewExam.standard || 'Personalizado'}
+                        </div>
+                        <h4 className="text-base font-bold text-slate-900 mt-1">
+                          {previewExam.title}
+                        </h4>
+                      </div>
 
-                  <button
-                    type="submit"
-                    className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
-                  >
-                    Salvar e Gerar Link Público
-                  </button>
-                </form>
+                      <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                        {previewExam.questions.map((q, idx) => (
+                          <div
+                            key={q.id || idx}
+                            className="p-4 rounded-xl border border-slate-200 bg-white space-y-2"
+                          >
+                            <div className="text-xs font-bold text-slate-500 uppercase">
+                              Questão {idx + 1}
+                            </div>
+                            {q.baseText && (
+                              <p className="text-sm text-slate-600 whitespace-pre-line">
+                                {q.baseText}
+                              </p>
+                            )}
+                            {q.visualSvg && q.visualSvg.trim() !== '' && (
+                              <div
+                                className="my-2 p-2 bg-white border border-slate-200 rounded-lg"
+                                dangerouslySetInnerHTML={{ __html: q.visualSvg }}
+                              />
+                            )}
+                            <p className="text-sm font-bold text-slate-900">{q.question}</p>
+                            <ul className="space-y-1 pt-1">
+                              {(q.options || []).map((opt, oIdx) => {
+                                const isRight = opt === q.correctAnswer;
+                                return (
+                                  <li
+                                    key={oIdx}
+                                    className={`text-xs px-3 py-1.5 rounded-lg ${
+                                      isRight
+                                        ? 'bg-emerald-50 border border-emerald-300 text-emerald-900 font-semibold'
+                                        : 'bg-slate-50 text-slate-700'
+                                    }`}
+                                  >
+                                    {optionLetters[oIdx] || oIdx + 1}) {opt}{' '}
+                                    {isRight ? '✓ (Correta)' : ''}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {jsonError && (
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+                      {jsonError}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleCreateExamFromJson} className="space-y-4">
+                    {(showJsonEditor || !previewExam) && (
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Código JSON da Avaliação (você pode editar qualquer texto aqui)
+                        </label>
+                        <textarea
+                          rows={10}
+                          value={jsonInput}
+                          onChange={(e) => setJsonInput(e.target.value)}
+                          placeholder='Gere uma prova com o Gemini acima ou cole aqui um JSON { "title": "...", "questions": [...] }'
+                          className="w-full p-3 border border-slate-300 rounded-xl font-mono text-xs bg-slate-50 text-slate-900 select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Código personalizado para o link (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={customSlugInput}
+                          onChange={(e) => setCustomSlugInput(e.target.value)}
+                          placeholder="Ex: mat-1em-funcoes"
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white select-text pointer-events-auto focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Como os alunos podem entrar nesta prova?
+                        </label>
+                        <select
+                          value={newExamAuthMode}
+                          onChange={(e) => setNewExamAuthMode(e.target.value)}
+                          className="w-full p-3 border border-slate-300 rounded-xl text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        >
+                          <option value="both">Google e Nome (os dois liberados)</option>
+                          <option value="google">Somente Conta Google</option>
+                          <option value="anonymous">Somente Nome Completo (Anônimo)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={!jsonInput.trim()}
+                      className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-semibold cursor-pointer"
+                    >
+                      Salvar e Gerar Link Público
+                    </button>
+                  </form>
+                </div>
               </div>
             )}
 
