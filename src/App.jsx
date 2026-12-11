@@ -28,7 +28,7 @@ import {
 // FUNÇÕES UTILITÁRIAS (FORA DO COMPONENTE PRINCIPAL)
 // ============================================================================
 
-const MAX_ALLOWED_STRIKES = 2; // Provas regulares: bloqueia automaticamente na 3ª ocorrência (> 2)
+const MAX_ALLOWED_STRIKES = 2; // Provas regulares: bloqueia na 3ª ocorrência SOMANDO saídas de tela, cópias e F5 (> 2)
 
 const isInstitutionalEmail = (email) =>
   String(email || '')
@@ -1005,9 +1005,10 @@ export default function App() {
             const nowIso = new Date().toISOString();
 
             // Em provas REGULARES, bloqueia após > 2 atualizações; em provas AEE, registra silenciosamente
-            if (!examData.isAdapted && nextReloadStrikes > MAX_ALLOWED_STRIKES) {
+            const nextTotalStrikes = nextReloadStrikes + savedCheatStrikes;
+            if (!examData.isAdapted && nextTotalStrikes > MAX_ALLOWED_STRIKES) {
               const reason =
-                'A página foi atualizada (F5) mais de 2 vezes durante a avaliação.';
+                'Limite de ocorrências atingido: saídas de tela, tentativas de cópia e atualizações (F5) somadas passaram de 2.';
               try {
                 if (examData.isOpen) {
                   await setDoc(
@@ -1063,7 +1064,7 @@ export default function App() {
               setAlertModal({
                 open: true,
                 title: 'Aviso: Atualização de Página Detectada',
-                message: `Você atualizou a página (${nextReloadStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Se atualizar mais uma vez além do limite, sua avaliação será bloqueada automaticamente.`,
+                message: `Você atualizou a página (${nextTotalStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Lembre-se: saídas de tela, cópias e atualizações contam juntas. Na próxima ocorrência sua avaliação será bloqueada automaticamente.`,
               });
             }
           }
@@ -1253,9 +1254,10 @@ export default function App() {
       }
 
       // Modo Regular: bloqueia na 3ª ocorrência (> 2)
-      if (nextCheatStrikes > MAX_ALLOWED_STRIKES) {
+      const nextTotalStrikes = nextCheatStrikes + reloadStrikesRef.current;
+      if (nextTotalStrikes > MAX_ALLOWED_STRIKES) {
         const reason =
-          'Saída da tela da avaliação ou tentativa de cópia detectada mais de 2 vezes.';
+          'Limite de ocorrências atingido: saídas de tela, tentativas de cópia e atualizações (F5) somadas passaram de 2.';
         try {
           await setDoc(
             respRef,
@@ -1318,7 +1320,7 @@ export default function App() {
       setAlertModal({
         open: true,
         title: 'Atenção: Saída de Tela Detectada',
-        message: `Você saiu da tela da avaliação (${nextCheatStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Se tentar sair da tela ou copiar novamente após o limite, sua prova será bloqueada automaticamente.`,
+        message: `Você saiu da tela da avaliação (${nextTotalStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Lembre-se: saídas de tela, cópias e atualizações contam juntas. Na próxima ocorrência sua prova será bloqueada automaticamente.`,
       });
     };
 
@@ -1812,9 +1814,10 @@ export default function App() {
       return;
     }
 
-    if (nextCheatStrikes > MAX_ALLOWED_STRIKES) {
+    const nextTotalStrikes = nextCheatStrikes + reloadStrikesRef.current;
+    if (nextTotalStrikes > MAX_ALLOWED_STRIKES) {
       const reason =
-        'Tentativa de copiar o conteúdo da avaliação ou sair da tela mais de 2 vezes.';
+        'Limite de ocorrências atingido: saídas de tela, tentativas de cópia e atualizações (F5) somadas passaram de 2.';
       try {
         await setDoc(
           respRef,
@@ -1865,7 +1868,7 @@ export default function App() {
     setAlertModal({
       open: true,
       title: 'Ação Bloqueada: Tentativa de Cópia',
-      message: `Não é permitido copiar o conteúdo da avaliação (${nextCheatStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Se tentar colar novamente após o limite, sua prova será bloqueada automaticamente.`,
+      message: `Não é permitido copiar o conteúdo da avaliação (${nextTotalStrikes} de ${MAX_ALLOWED_STRIKES} avisos). Lembre-se: saídas de tela, cópias e atualizações contam juntas. Na próxima ocorrência sua prova será bloqueada automaticamente.`,
     });
   };
 
