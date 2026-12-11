@@ -1,3 +1,95 @@
+const FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+];
+
+function isRetryableGeminiError(status, message) {
+  if ([404, 429, 500, 502, 503, 504].includes(status)) return true;
+  const msg = String(message || '').toLowerCase();
+  return (
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('unavailable') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('resource exhausted') ||
+    msg.includes('not found') ||
+    msg.includes('not supported')
+  );
+}
+
+async function generateWithFallbackModels({ geminiApiKey, primaryModel, prompt, temperature = 0.8 }) {
+  const cleanPrimary = String(primaryModel || '')
+    .replace(/^models\//i, '')
+    .trim();
+
+  const candidateModels = [
+    ...(cleanPrimary ? [cleanPrimary] : []),
+    ...FALLBACK_MODELS,
+  ].filter((model, index, arr) => model && arr.indexOf(model) === index);
+
+  let lastStatus = 502;
+  let lastErrorMsg = 'Nenhum modelo do Gemini respondeu no momento.';
+
+  for (const modelName of candidateModels) {
+    try {
+      const geminiResp = await fetch(
+        `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
+          modelName
+        )}:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature,
+              responseMimeType: 'application/json',
+            },
+          }),
+        }
+      );
+
+      const geminiData = await geminiResp.json();
+
+      if (!geminiResp.ok) {
+        const apiMsg = geminiData?.error?.message || 'Erro desconhecido na API do Gemini.';
+        lastStatus = geminiResp.status;
+        lastErrorMsg = apiMsg;
+
+        if (isRetryableGeminiError(geminiResp.status, apiMsg)) {
+          console.warn(`[Gemini Fallback Swap] Modelo "${modelName}" falhou (${geminiResp.status}): ${apiMsg}. Tentando próximo...`);
+          continue;
+        }
+
+        return { ok: false, status: geminiResp.status, error: apiMsg };
+      }
+
+      const parts = geminiData?.candidates?.[0]?.content?.parts || [];
+      const rawText = parts
+        .filter((p) => typeof p.text === 'string' && !p.thought)
+        .map((p) => p.text)
+        .join('\n')
+        .trim();
+
+      if (!rawText) {
+        lastStatus = 502;
+        lastErrorMsg = `O modelo ${modelName} retornou uma resposta vazia.`;
+        continue;
+      }
+
+      return { ok: true, rawText, usedModel: modelName };
+    } catch (networkErr) {
+      lastStatus = 502;
+      lastErrorMsg = networkErr?.message || 'Falha de conexão com a API do Gemini.';
+      console.warn(`[Gemini Fallback Swap] Erro de rede em "${modelName}":`, lastErrorMsg);
+    }
+  }
+
+  return { ok: false, status: lastStatus, error: lastErrorMsg };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método não permitido. Use POST.' });
@@ -25,7 +117,7 @@ export default async function handler(req, res) {
       .toLowerCase();
 
     const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
-    const geminiModel = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+    const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
     if (!firebaseApiKey || !teacherEmailEnv || !geminiApiKey) {
       return res.status(500).json({
@@ -34,7 +126,7 @@ export default async function handler(req, res) {
     }
 
     const verifyResp = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+      `[https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=$](https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=$){encodeURIComponent(
         firebaseApiKey
       )}`,
       {
@@ -110,42 +202,26 @@ Regras:
 }
 `.trim();
 
-    const geminiResp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        geminiModel
-      )}:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.8,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
-    );
+    const aiResult = await generateWithFallbackModels({
+      geminiApiKey,
+      primaryModel: geminiModel,
+      prompt,
+      temperature: 0.8,
+    });
 
-    const geminiData = await geminiResp.json();
-    if (!geminiResp.ok) {
-      return res.status(geminiResp.status).json({
-        error: `Erro no Gemini: ${geminiData?.error?.message || 'Falha ao gerar nova questão.'}`,
+    if (!aiResult.ok) {
+      return res.status(aiResult.status || 502).json({
+        error: `Erro no Gemini: ${aiResult.error}`,
       });
     }
 
-    const parts = geminiData?.candidates?.[0]?.content?.parts || [];
-    const rawText = parts
-      .filter((p) => typeof p.text === 'string' && !p.thought)
-      .map((p) => p.text)
-      .join('\n')
-      .trim()
+    const cleanedJson = aiResult.rawText
       .replace(/^```json\s*/i, '')
       .replace(/^```\s*/i, '')
       .replace(/```$/i, '')
       .trim();
 
-    const q = JSON.parse(rawText);
+    const q = JSON.parse(cleanedJson);
     if (!q || !q.question || !Array.isArray(q.options) || !q.correctAnswer) {
       return res.status(502).json({ error: 'A questão substituta veio incompleta.' });
     }
@@ -161,6 +237,7 @@ Regras:
         options: q.options.map((o) => String(o)),
         correctAnswer: String(q.correctAnswer),
       },
+      modelUsed: aiResult.usedModel,
     });
   } catch (err) {
     console.error('Erro em /api/trocar-questao:', err);
