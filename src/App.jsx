@@ -713,6 +713,56 @@ export default function App() {
   const [adminTab, setAdminTab] = useState('list');
   const [examsList, setExamsList] = useState([]);
   const [loadingExams, setLoadingExams] = useState(false);
+
+  // Pastas de provas (a pasta fica gravada no campo "folder" de cada prova no Firestore)
+  const [activeFolder, setActiveFolder] = useState('__all__'); // '__all__' | '__none__' | nome da pasta
+  const [extraFolders, setExtraFolders] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('exam_folders_extra') || '[]');
+      return Array.isArray(raw) ? raw.filter((f) => typeof f === 'string' && f.trim()) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showNewFolderInput, setShowNewFolderInput] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renamingFolder, setRenamingFolder] = useState(false);
+  const [renameFolderValue, setRenameFolderValue] = useState('');
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState(false);
+  const [folderBusy, setFolderBusy] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('exam_folders_extra', JSON.stringify(extraFolders));
+    } catch {
+      // armazenamento indisponível: as pastas vazias só duram até recarregar a página
+    }
+  }, [extraFolders]);
+
+  const getExamFolder = (exam) => String(exam?.folder || '').trim();
+
+  const folderNames = useMemo(() => {
+    const set = new Set(extraFolders.map((f) => f.trim()).filter(Boolean));
+    examsList.forEach((exam) => {
+      const f = getExamFolder(exam);
+      if (f) set.add(f);
+    });
+    return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [examsList, extraFolders]);
+
+  const countExamsInFolder = (key) => {
+    if (key === '__all__') return examsList.length;
+    if (key === '__none__') return examsList.filter((exam) => !getExamFolder(exam)).length;
+    return examsList.filter((exam) => getExamFolder(exam) === key).length;
+  };
+
+  const visibleExams = useMemo(() => {
+    if (activeFolder === '__all__') return examsList;
+    if (activeFolder === '__none__') return examsList.filter((exam) => !getExamFolder(exam));
+    return examsList.filter((exam) => getExamFolder(exam) === activeFolder);
+  }, [examsList, activeFolder]);
+
+  const isRealFolderSelected = activeFolder !== '__all__' && activeFolder !== '__none__';
   const [jsonInput, setJsonInput] = useState('');
   const [customSlugInput, setCustomSlugInput] = useState('');
   const [newExamAuthMode, setNewExamAuthMode] = useState('google');
@@ -1971,6 +2021,7 @@ export default function App() {
         isAdapted: Boolean(examToDuplicate.isAdapted),
         authMode: dupAuthMode,
         aiTrap: String(examToDuplicate.aiTrap || DEFAULT_AI_TRAP),
+        folder: String(examToDuplicate.folder || '').trim(),
         isOpen: true,
         createdAt: new Date().toISOString(),
         questions: Array.isArray(examToDuplicate.questions) ? examToDuplicate.questions : [],
@@ -2274,6 +2325,7 @@ export default function App() {
         isAdapted: finalIsAdapted,
         authMode: newExamAuthMode,
         aiTrap: String(parsed.aiTrap || DEFAULT_AI_TRAP),
+        folder: isRealFolderSelected ? activeFolder : '',
         isOpen: true,
         createdAt: new Date().toISOString(),
         questions: sanitizedQuestions,
@@ -2315,6 +2367,101 @@ export default function App() {
       }
     } catch (err) {
       console.error('Erro ao alterar modo de acesso:', err);
+    }
+  };
+
+  // ---------------------------- PASTAS ----------------------------
+  const handleCreateFolder = (e) => {
+    e.preventDefault();
+    const name = newFolderName.trim().slice(0, 40);
+    if (!name) return;
+    if (!folderNames.includes(name)) {
+      setExtraFolders((prev) => [...prev, name]);
+    }
+    setActiveFolder(name);
+    setNewFolderName('');
+    setShowNewFolderInput(false);
+  };
+
+  const handleMoveExamToFolder = async (exam, folder) => {
+    const nextFolder = String(folder || '').trim();
+    try {
+      await updateDoc(doc(db, 'exams', exam.id), { folder: nextFolder });
+      setExamsList((prev) =>
+        prev.map((item) => (item.id === exam.id ? { ...item, folder: nextFolder } : item))
+      );
+      if (selectedExam?.id === exam.id) {
+        setSelectedExam((prev) => ({ ...prev, folder: nextFolder }));
+      }
+    } catch (err) {
+      console.error('Erro ao mover prova de pasta:', err);
+      setAlertModal({
+        open: true,
+        title: 'Não foi possível mover a prova',
+        message: 'Confira sua conexão e as Regras do Firestore e tente novamente.',
+      });
+    }
+  };
+
+  const handleRenameFolder = async (e) => {
+    e.preventDefault();
+    const oldName = activeFolder;
+    const newName = renameFolderValue.trim().slice(0, 40);
+    if (!isRealFolderSelected || !newName || newName === oldName) {
+      setRenamingFolder(false);
+      return;
+    }
+    setFolderBusy(true);
+    try {
+      const affected = examsList.filter((exam) => getExamFolder(exam) === oldName);
+      await Promise.all(
+        affected.map((exam) => updateDoc(doc(db, 'exams', exam.id), { folder: newName }))
+      );
+      setExamsList((prev) =>
+        prev.map((item) => (getExamFolder(item) === oldName ? { ...item, folder: newName } : item))
+      );
+      setExtraFolders((prev) => {
+        const next = prev.filter((f) => f !== oldName && f !== newName);
+        return [...next, newName];
+      });
+      setActiveFolder(newName);
+      setRenamingFolder(false);
+    } catch (err) {
+      console.error('Erro ao renomear pasta:', err);
+      setAlertModal({
+        open: true,
+        title: 'Não foi possível renomear a pasta',
+        message: 'Algumas provas podem não ter sido atualizadas. Recarregue a lista e tente novamente.',
+      });
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleDeleteFolder = async () => {
+    if (!isRealFolderSelected) return;
+    const name = activeFolder;
+    setFolderBusy(true);
+    try {
+      const affected = examsList.filter((exam) => getExamFolder(exam) === name);
+      await Promise.all(
+        affected.map((exam) => updateDoc(doc(db, 'exams', exam.id), { folder: '' }))
+      );
+      setExamsList((prev) =>
+        prev.map((item) => (getExamFolder(item) === name ? { ...item, folder: '' } : item))
+      );
+      setExtraFolders((prev) => prev.filter((f) => f !== name));
+      setActiveFolder('__all__');
+      setConfirmDeleteFolder(false);
+    } catch (err) {
+      console.error('Erro ao excluir pasta:', err);
+      setAlertModal({
+        open: true,
+        title: 'Não foi possível excluir a pasta',
+        message: 'Confira sua conexão e tente novamente.',
+      });
+    } finally {
+      setFolderBusy(false);
     }
   };
 
@@ -3448,8 +3595,160 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
+                  <>
+                  {/* BARRA DE PASTAS */}
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wide mr-1">
+                        Pastas
+                      </span>
+                      {[
+                        { key: '__all__', label: '📚 Todas' },
+                        { key: '__none__', label: '📂 Sem pasta' },
+                        ...folderNames.map((f) => ({ key: f, label: `📁 ${f}` })),
+                      ].map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            setActiveFolder(item.key);
+                            setRenamingFolder(false);
+                            setConfirmDeleteFolder(false);
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition ${
+                            activeFolder === item.key
+                              ? 'bg-blue-600 border-blue-600 text-white'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {item.label} ({countExamsInFolder(item.key)})
+                        </button>
+                      ))}
+
+                      {showNewFolderInput ? (
+                        <form onSubmit={handleCreateFolder} className="flex items-center gap-1.5">
+                          <input
+                            autoFocus
+                            value={newFolderName}
+                            onChange={(e) => setNewFolderName(e.target.value)}
+                            maxLength={40}
+                            placeholder="Ex.: 9º Ano A, 1º Bimestre..."
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs w-48"
+                          />
+                          <button
+                            type="submit"
+                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Criar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowNewFolderInput(false);
+                              setNewFolderName('');
+                            }}
+                            className="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowNewFolderInput(true)}
+                          className="px-3 py-1.5 rounded-full text-xs font-semibold border border-dashed border-blue-400 text-blue-700 hover:bg-blue-50 cursor-pointer"
+                        >
+                          + Nova Pasta
+                        </button>
+                      )}
+                    </div>
+
+                    {isRealFolderSelected && (
+                      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+                        {renamingFolder ? (
+                          <form onSubmit={handleRenameFolder} className="flex items-center gap-1.5">
+                            <input
+                              autoFocus
+                              value={renameFolderValue}
+                              onChange={(e) => setRenameFolderValue(e.target.value)}
+                              maxLength={40}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs w-48"
+                            />
+                            <button
+                              type="submit"
+                              disabled={folderBusy}
+                              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                            >
+                              {folderBusy ? 'Salvando...' : 'Salvar nome'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenamingFolder(false)}
+                              className="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                            >
+                              ✕
+                            </button>
+                          </form>
+                        ) : confirmDeleteFolder ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs text-red-800">
+                              Excluir a pasta <strong>{activeFolder}</strong>? As provas dela não serão
+                              apagadas, só voltam para "Sem pasta".
+                            </span>
+                            <button
+                              type="button"
+                              disabled={folderBusy}
+                              onClick={handleDeleteFolder}
+                              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                            >
+                              {folderBusy ? 'Excluindo...' : 'Sim, excluir pasta'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteFolder(false)}
+                              className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="text-xs text-slate-600">
+                              Pasta aberta: <strong>{activeFolder}</strong> • novas provas criadas agora
+                              entram nesta pasta
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenameFolderValue(activeFolder);
+                                setRenamingFolder(true);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+                            >
+                              ✏️ Renomear
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteFolder(true)}
+                              className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+                            >
+                              🗑️ Excluir pasta
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {visibleExams.length === 0 ? (
+                    <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-slate-500 text-sm">
+                      {activeFolder === '__none__'
+                        ? 'Todas as suas provas já estão organizadas em pastas.'
+                        : 'Esta pasta está vazia. Use o seletor "Pasta" em cada prova para movê-la para cá.'}
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {examsList.map((exam) => (
+                    {visibleExams.map((exam) => (
                       <div
                         key={exam.id}
                         className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between gap-4"
@@ -3463,6 +3762,11 @@ export default function App() {
                               {exam.isAdapted && (
                                 <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
                                   🧩 Adaptada (AEE)
+                                </span>
+                              )}
+                              {activeFolder === '__all__' && getExamFolder(exam) && (
+                                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                                  📁 {getExamFolder(exam)}
                                 </span>
                               )}
                             </div>
@@ -3534,6 +3838,19 @@ export default function App() {
                             <option value="both">Institucional + Nome</option>
                             <option value="anonymous">Somente Nome</option>
                           </select>
+                          <select
+                            value={getExamFolder(exam)}
+                            onChange={(e) => handleMoveExamToFolder(exam, e.target.value)}
+                            className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-700 cursor-pointer max-w-[11rem]"
+                            title="Mover esta prova para uma pasta"
+                          >
+                            <option value="">📂 Sem pasta</option>
+                            {folderNames.map((f) => (
+                              <option key={f} value={f}>
+                                📁 {f}
+                              </option>
+                            ))}
+                          </select>
                           <button
                             type="button"
                             onClick={() => setExamToDelete(exam)}
@@ -3545,6 +3862,8 @@ export default function App() {
                       </div>
                     ))}
                   </div>
+                  )}
+                  </>
                 )}
               </div>
             )}
