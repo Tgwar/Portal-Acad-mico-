@@ -736,7 +736,7 @@ const printBlankExam = (exam) => {
   <meta charset="UTF-8" />
   <title>Prova em branco - ${escapeHtml(exam.title || 'Avaliação')}</title>
   <style>
-    @page { size: A4 portrait; margin: 12mm; }
+    @page { size: A4 portrait; margin: 10mm; }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; background: #ffffff; }
     body {
@@ -746,7 +746,7 @@ const printBlankExam = (exam) => {
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
-    #sheet { width: 186mm; margin: 0 auto; font-size: 12pt; }
+    #sheet { width: 190mm; margin: 0 auto; font-size: 12pt; }
     .hdr {
       border: 1.5px solid #000;
       border-radius: 4px;
@@ -763,30 +763,32 @@ const printBlankExam = (exam) => {
     .f-date { flex: 2; }
     .f-grade { flex: 1.5; }
     .instr { font-size: 0.9em; margin: 1.8mm 0 0; color: #374151; }
-    .q { margin: 0 0 9mm; padding: 0; break-inside: avoid; page-break-inside: avoid; }
+    .q { margin: 0 0 7mm; padding: 0; }
     .q:last-child { margin-bottom: 0; }
     .q-base {
       margin: 0 0 0.5em;
-      padding: 0.4em 0.7em;
-      border-left: 3px solid #9ca3af;
-      background: #f3f4f6;
-      font-style: italic;
+      padding: 0;
+      font-style: normal;
       text-align: justify;
+      break-after: avoid;
+      page-break-after: avoid;
+      orphans: 3;
+      widows: 3;
       text-justify: inter-word;
       hyphens: auto;
       -webkit-hyphens: auto;
     }
-    .q-text { margin: 0 0 0.45em; font-weight: 600; }
+    .q-text { margin: 0 0 0.45em; font-weight: 600; break-after: avoid; page-break-after: avoid; orphans: 2; widows: 2; }
     .q-num { font-weight: 800; }
-    .svg-box { text-align: center; margin: 0 0 0.5em; }
-    .svg-box svg { display: block; margin: 0 auto; width: 100%; height: auto; max-height: 70mm; }
+    .svg-box { text-align: center; margin: 0 0 0.5em; break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
+    .svg-box svg { display: block; margin: 0 auto; width: 100%; height: auto; max-height: 55mm; }
     .support-box {
       margin: 0 0 0.5em;
       padding: 0.3em 0.7em;
       border: 1px dashed #6b7280;
       font-size: 0.92em;
     }
-    .opts { display: block; padding-left: 0.6em; }
+    .opts { display: block; padding-left: 0.6em; break-inside: avoid; page-break-inside: avoid; }
     .opt { display: flex; align-items: flex-start; gap: 2mm; margin: 0 0 1.6mm; }
     .opt:last-child { margin-bottom: 0; }
     .bubble {
