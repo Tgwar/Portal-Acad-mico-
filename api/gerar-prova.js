@@ -1,7 +1,5 @@
 const FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
 ];
 
 function isRetryableGeminiError(status, message) {
@@ -117,7 +115,7 @@ export default async function handler(req, res) {
       .toLowerCase();
 
     const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
-    const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+    const geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
 
     if (!firebaseApiKey || !teacherEmailEnv || !geminiApiKey) {
       return res.status(500).json({
