@@ -1,0 +1,28 @@
+name: Sincronizar Atualizações do Portal
+
+on:
+  schedule:
+    - cron: '0 */6 * * *' # Verifica novidades a cada 6 horas
+  workflow_dispatch: # Libera botão para atualizar na hora com 1 clique
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.repository != 'Tgwar/Portal-Acad-mico-'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório atual
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Puxar atualizações de Tgwar/Portal-Acad-mico-
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/Tgwar/Portal-Acad-mico-.git
+          git fetch upstream main
+          git merge upstream/main --no-edit --allow-unrelated-histories -X theirs
+          git push origin main
