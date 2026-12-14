@@ -1,6 +1,9 @@
 const FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
 ];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function isRetryableGeminiError(status, message) {
   if ([404, 429, 500, 502, 503, 504].includes(status)) return true;
@@ -22,15 +25,25 @@ async function generateWithFallbackModels({ geminiApiKey, primaryModel, prompt, 
     .replace(/^models\//i, '')
     .trim();
 
-  const candidateModels = [
+  const uniqueModels = [
     ...(cleanPrimary ? [cleanPrimary] : []),
     ...FALLBACK_MODELS,
   ].filter((model, index, arr) => model && arr.indexOf(model) === index);
 
+  // Tenta os modelos disponíveis e repete o principal uma vez após breve pausa
+  const candidateModels = cleanPrimary
+    ? [...uniqueModels, cleanPrimary]
+    : uniqueModels;
+
   let lastStatus = 502;
   let lastErrorMsg = 'Nenhum modelo do Gemini respondeu no momento.';
 
-  for (const modelName of candidateModels) {
+  for (let i = 0; i < candidateModels.length; i++) {
+    const modelName = candidateModels[i];
+    if (i > 0) {
+      await sleep(1200);
+    }
+
     try {
       const geminiResp = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
