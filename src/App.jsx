@@ -768,7 +768,7 @@ const printBlankExam = (exam) => {
     .f-date { flex: 2; }
     .f-grade { flex: 1.5; }
     .instr { font-size: 0.9em; margin: 1.8mm 0 0; color: #374151; }
-    .q { margin: 0 0 1.1em; break-inside: avoid; page-break-inside: avoid; }
+    .q { margin: 0 0 2.1em; break-inside: avoid; page-break-inside: avoid; }
     .q-base {
       margin: 0 0 0.5em;
       padding: 0.4em 0.7em;
