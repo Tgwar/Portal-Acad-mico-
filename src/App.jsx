@@ -775,6 +775,10 @@ const printBlankExam = (exam) => {
       border-left: 3px solid #9ca3af;
       background: #f3f4f6;
       font-style: italic;
+      text-align: justify;
+      text-justify: inter-word;
+      hyphens: auto;
+      -webkit-hyphens: auto;
     }
     .q-text { margin: 0 0 0.45em; font-weight: 600; }
     .q-num { font-weight: 800; }
