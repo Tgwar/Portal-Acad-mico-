@@ -700,11 +700,6 @@ const printBlankExam = (exam) => {
   const questionsHtml = orderedQuestions
     .map((q, idx) => {
       const options = Array.isArray(q.options) ? q.options : [];
-      const maxLen = options.reduce((m, opt) => Math.max(m, stripInvisibleChars(opt).length), 0);
-      // Alternativas curtas ficam lado a lado para não gastar espaço da folha
-      let cols = 1;
-      if (maxLen <= 9) cols = Math.min(Math.max(options.length, 1), 5);
-      else if (maxLen <= 26) cols = 2;
 
       const optionsHtml = options
         .map(
@@ -730,7 +725,7 @@ const printBlankExam = (exam) => {
         ${svgBlock}
         ${supportBlock}
         <p class="q-text"><span class="q-num">${idx + 1})</span> ${escapeHtml(q.question)}</p>
-        <div class="opts" style="grid-template-columns: repeat(${cols}, 1fr);">${optionsHtml}</div>
+        <div class="opts">${optionsHtml}</div>
       </section>`;
     })
     .join('');
@@ -768,7 +763,8 @@ const printBlankExam = (exam) => {
     .f-date { flex: 2; }
     .f-grade { flex: 1.5; }
     .instr { font-size: 0.9em; margin: 1.8mm 0 0; color: #374151; }
-    .q { margin: 0 0 2.1em; break-inside: avoid; page-break-inside: avoid; }
+    .q { margin: 0 0 9mm; padding: 0; break-inside: avoid; page-break-inside: avoid; }
+    .q:last-child { margin-bottom: 0; }
     .q-base {
       margin: 0 0 0.5em;
       padding: 0.4em 0.7em;
@@ -790,8 +786,9 @@ const printBlankExam = (exam) => {
       border: 1px dashed #6b7280;
       font-size: 0.92em;
     }
-    .opts { display: grid; gap: 0.35em 3mm; padding-left: 0.6em; }
-    .opt { display: flex; align-items: flex-start; gap: 1.8mm; }
+    .opts { display: block; padding-left: 0.6em; }
+    .opt { display: flex; align-items: flex-start; gap: 2mm; margin: 0 0 1.6mm; }
+    .opt:last-child { margin-bottom: 0; }
     .bubble {
       display: inline-block;
       flex: none;
