@@ -634,6 +634,193 @@ const printStudentExamReport = (student, exam) => {
 };
 
 // ============================================================================
+// IMPRESSÃO: PROVA EM BRANCO (A4 RETRATO, LETRA 12, VÁRIAS FOLHAS)
+// ============================================================================
+
+const printHtmlDocument = (htmlContent) => {
+  try {
+    const printWin = window.open('', '_blank', 'width=900,height=700');
+    if (printWin) {
+      printWin.document.open();
+      printWin.document.write(htmlContent);
+      printWin.document.close();
+      setTimeout(() => {
+        try {
+          printWin.focus();
+          printWin.print();
+        } catch {
+          // Ignora
+        }
+      }, 500);
+      return;
+    }
+  } catch {
+    // Cai no fallback via iframe oculto
+  }
+
+  try {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const docFrame = iframe.contentWindow?.document;
+    if (docFrame) {
+      docFrame.open();
+      docFrame.write(htmlContent);
+      docFrame.close();
+      setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } finally {
+          setTimeout(() => {
+            try {
+              document.body.removeChild(iframe);
+            } catch {
+              // Ignora
+            }
+          }, 1500);
+        }
+      }, 500);
+    }
+  } catch (err) {
+    console.error('Erro ao imprimir:', err);
+  }
+};
+
+const printBlankExam = (exam) => {
+  if (!exam) return;
+  const optionLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const orderedQuestions = [...(exam.questions || [])].sort((a, b) => Number(a.id) - Number(b.id));
+
+  const questionsHtml = orderedQuestions
+    .map((q, idx) => {
+      const options = Array.isArray(q.options) ? q.options : [];
+      const maxLen = options.reduce((m, opt) => Math.max(m, stripInvisibleChars(opt).length), 0);
+      // Alternativas curtas ficam lado a lado para não gastar espaço da folha
+      let cols = 1;
+      if (maxLen <= 9) cols = Math.min(Math.max(options.length, 1), 5);
+      else if (maxLen <= 26) cols = 2;
+
+      const optionsHtml = options
+        .map(
+          (opt, oIdx) => `
+          <div class="opt">
+            <span class="bubble"></span>
+            <strong>${optionLetters[oIdx] || oIdx + 1})</strong>
+            <span>${escapeHtml(opt)}</span>
+          </div>`
+        )
+        .join('');
+
+      const svgBlock =
+        q.visualSvg && q.visualSvg.trim() !== '' ? `<div class="svg-box">${q.visualSvg}</div>` : '';
+      const supportBlock =
+        q.visualSupport && q.visualSupport.trim() !== ''
+          ? `<div class="support-box"><strong>Apoio visual:</strong> ${escapeHtml(q.visualSupport)}</div>`
+          : '';
+
+      return `
+      <section class="q">
+        ${q.baseText ? `<p class="q-base">${escapeHtml(q.baseText)}</p>` : ''}
+        ${svgBlock}
+        ${supportBlock}
+        <p class="q-text"><span class="q-num">${idx + 1})</span> ${escapeHtml(q.question)}</p>
+        <div class="opts" style="grid-template-columns: repeat(${cols}, 1fr);">${optionsHtml}</div>
+      </section>`;
+    })
+    .join('');
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Prova em branco - ${escapeHtml(exam.title || 'Avaliação')}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #ffffff; }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      color: #000000;
+      line-height: 1.35;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    #sheet { width: 186mm; margin: 0 auto; font-size: 12pt; }
+    .hdr {
+      border: 1.5px solid #000;
+      border-radius: 4px;
+      padding: 2.2mm 3mm 2.4mm;
+      margin-bottom: 1.1em;
+    }
+    .hdr-title { font-size: 1.5em; font-weight: 700; text-align: center; margin: 0; }
+    .hdr-sub { text-align: center; margin: 0.4mm 0 2.4mm; color: #374151; }
+    .fields { display: flex; gap: 3mm; align-items: flex-end; }
+    .field { display: flex; align-items: flex-end; gap: 1.5mm; font-weight: 700; white-space: nowrap; }
+    .field .ln { flex: 1; border-bottom: 1px solid #000; height: 1.35em; min-width: 6mm; }
+    .f-name { flex: 5; }
+    .f-class { flex: 1.7; }
+    .f-date { flex: 2; }
+    .f-grade { flex: 1.5; }
+    .instr { font-size: 0.9em; margin: 1.8mm 0 0; color: #374151; }
+    .q { margin: 0 0 1.1em; break-inside: avoid; page-break-inside: avoid; }
+    .q-base {
+      margin: 0 0 0.5em;
+      padding: 0.4em 0.7em;
+      border-left: 3px solid #9ca3af;
+      background: #f3f4f6;
+      font-style: italic;
+    }
+    .q-text { margin: 0 0 0.45em; font-weight: 600; }
+    .q-num { font-weight: 800; }
+    .svg-box { text-align: center; margin: 0 0 0.5em; }
+    .svg-box svg { display: block; margin: 0 auto; width: 100%; height: auto; max-height: 70mm; }
+    .support-box {
+      margin: 0 0 0.5em;
+      padding: 0.3em 0.7em;
+      border: 1px dashed #6b7280;
+      font-size: 0.92em;
+    }
+    .opts { display: grid; gap: 0.35em 3mm; padding-left: 0.6em; }
+    .opt { display: flex; align-items: flex-start; gap: 1.8mm; }
+    .bubble {
+      display: inline-block;
+      flex: none;
+      width: 3.8mm;
+      height: 3.8mm;
+      border: 1px solid #000;
+      border-radius: 50%;
+      margin-top: 0.1em;
+    }
+  </style>
+</head>
+<body>
+  <div id="sheet">
+    <header class="hdr">
+      <h1 class="hdr-title">${escapeHtml(exam.title || 'Avaliação')}</h1>
+      <p class="hdr-sub">${escapeHtml(exam.subject || '')}${exam.subject && exam.grade ? ' • ' : ''}${escapeHtml(exam.grade || '')}</p>
+      <div class="fields">
+        <div class="field f-name">Nome: <span class="ln"></span></div>
+        <div class="field f-class">Turma: <span class="ln"></span></div>
+        <div class="field f-date">Data: <span class="ln"></span></div>
+        <div class="field f-grade">Nota: <span class="ln"></span></div>
+      </div>
+      <p class="instr">Leia com atenção e marque (preencha o círculo) <strong>apenas uma</strong> alternativa em cada questão.</p>
+    </header>
+    ${questionsHtml}
+  </div>
+</body>
+</html>`;
+
+  printHtmlDocument(htmlContent);
+};
+
+// ============================================================================
 // COMPONENTE PRINCIPAL
 // ============================================================================
 
@@ -3820,6 +4007,14 @@ export default function App() {
                             title="Criar uma cópia com link separado para outra turma"
                           >
                             📋 Duplicar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => printBlankExam(exam)}
+                            className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+                            title="Imprimir a prova em branco (A4 retrato) para o aluno responder na folha"
+                          >
+                            🖨️ Prova em Branco
                           </button>
                           <button
                             type="button"
