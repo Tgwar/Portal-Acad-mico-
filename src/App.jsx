@@ -827,6 +827,192 @@ const printBlankExam = (exam) => {
 // COMPONENTE PRINCIPAL
 // ============================================================================
 
+// ---------- Relatório Diagnóstico (100% por regras, sem IA) ----------
+const formatDiagTime = (sec) => {
+  if (sec === null || sec === undefined) return 'Tempo não registrado';
+  const t = Math.round(sec);
+  return `${String(Math.floor(t / 60)).padStart(2, '0')} min ${String(t % 60).padStart(2, '0')} s`;
+};
+
+const buildStudentDiagnostic = (exam, response) => {
+  const questions = [...(exam?.questions || [])].sort((a, b) => Number(a.id) - Number(b.id));
+  const total = questions.length;
+  const isAdapted = Boolean(exam?.isAdapted);
+  const isFinished = response?.status === 'finished' || !response?.status;
+  const order = (response?.questionOrder || []).map(String);
+  let correct = 0;
+  let autonomous = 0;
+  let mediated = 0;
+  const wrong = [];
+
+  questions.forEach((q, idx) => {
+    const chosen = response?.answers?.[q.id];
+    const usedHint = Boolean(response?.hintsUsed?.[q.id]);
+    if (chosen === q.correctAnswer) {
+      correct += 1;
+      if (usedHint) mediated += 1;
+      else autonomous += 1;
+      return;
+    }
+    const raw = response?.timePerQuestion?.[q.id];
+    const position = order.indexOf(String(q.id));
+    wrong.push({
+      number: q.id,
+      position: position >= 0 ? position : idx, // ordem em que o aluno viu a questão
+      excerpt: String(q.question || '').slice(0, 110) + (String(q.question || '').length > 110 ? '…' : ''),
+      chosen: chosen || '',
+      correctAnswer: q.correctAnswer,
+      seconds: raw === undefined || raw === null ? null : Number(raw),
+      blank: !chosen,
+    });
+  });
+
+  const percent = total ? (correct / total) * 100 : 0;
+  const isLow = percent < 60;
+  const blank = wrong.filter((w) => w.blank).length;
+  const errors = wrong.length - blank;
+  const duration = Number(response?.durationSeconds) > 0 ? Number(response.durationSeconds) : null;
+  const average = duration !== null && total ? duration / total : null;
+  const rushed = wrong.filter((w) => !w.blank && w.seconds !== null && w.seconds < 15);
+  const slow = wrong.filter((w) => w.seconds !== null && w.seconds > 120);
+  const hints = countHintsUsed(response?.hintsUsed);
+  const audios = sumAudioUsage(response?.audioUsage);
+  const events = [
+    [Number(response?.tabSwitches || 0), 'saída(s) de tela'],
+    [Number(response?.copyAttempts || 0), 'tentativa(s) de cópia'],
+    [Number(response?.reloads || 0), 'recarregamento(s) da página'],
+    [Number(response?.unlockCount || 0), 'bloqueio(s) liberado(s) pelo professor'],
+  ].filter(([n]) => n > 0);
+  if (response?.status === 'blocked' && !isAdapted) events.push([1, 'bloqueio ativo']);
+  const eventCount = events.reduce((acc, [n]) => acc + n, 0);
+
+  let pattern = 'Não houve erros.';
+  if (wrong.length) {
+    const inStart = wrong.filter((w) => w.position < total / 3).length;
+    const inEnd = wrong.filter((w) => w.position >= (total * 2) / 3).length;
+    if (wrong.length >= 2 && inEnd / wrong.length >= 0.5) {
+      pattern = isAdapted
+        ? 'Os itens não acertados se concentram no final da atividade, o que pode indicar necessidade de pausas.'
+        : 'Erros concentrados no final da prova (possível cansaço ou pressa).';
+    } else if (wrong.length >= 2 && inStart / wrong.length >= 0.5) {
+      pattern = isAdapted
+        ? 'Os itens não acertados se concentram no início, o que pode indicar necessidade de um tempo de adaptação.'
+        : 'Erros concentrados no início da prova.';
+    } else {
+      pattern = 'Erros distribuídos ao longo da avaliação.';
+    }
+  }
+
+  const reasons = [];
+  const tips = [];
+  if (!isFinished) reasons.push('Avaliação ainda não finalizada: os resultados são parciais.');
+
+  if (average === null) {
+    reasons.push('Tempo não registrado: o ritmo não pôde ser analisado.');
+  } else if (isLow && average < 25) {
+    reasons.push(isAdapted
+      ? `Ritmo acelerado (média de ${Math.round(average)}s por questão): vale apoiar uma leitura mais pausada de cada enunciado.`
+      : `Média de ${Math.round(average)}s por questão: forte indício de leitura superficial, pressa excessiva ou marcação aleatória ("chute").`);
+    tips.push('Treinar a leitura atenta do enunciado, destacando o que a questão pede antes de marcar.');
+  } else if (isLow && average > 120) {
+    reasons.push(`Média de ${Math.round(average)}s por questão: possível dificuldade de interpretação de texto, insegurança ou lacuna conceitual no tema.`);
+    tips.push('Trabalhar a interpretação dos enunciados em etapas, com exemplos resolvidos.');
+  } else if (isLow) {
+    reasons.push(`Ritmo equilibrado (média de ${Math.round(average)}s por questão): houve esforço de leitura, mas é preciso recompor o conteúdo das questões não acertadas.`);
+  } else {
+    reasons.push(`Aproveitamento dentro ou acima da média, com cerca de ${Math.round(average)}s por questão.`);
+  }
+  if (rushed.length) {
+    reasons.push(`${rushed.length} questão(ões) não acertada(s) foram respondidas em menos de 15s.`);
+  }
+  if (slow.length) {
+    reasons.push(`${slow.length} questão(ões) não acertada(s) levaram mais de 2 minutos (pontos de maior dúvida).`);
+  }
+
+  if (isAdapted) {
+    reasons.push(`Mediação: ${hints} dica(s) utilizada(s) e ${audios} uso(s) de áudio. Acertos autônomos: ${autonomous}; com mediação: ${mediated}.`);
+    reasons.push(response?.hasMediatorSupport ? 'Houve apoio de mediador durante a atividade.' : 'Não há registro de apoio de mediador.');
+    if (isLow) tips.push(hints === 0
+      ? 'Apresentar e modelar o uso das dicas e do apoio visual antes da próxima atividade.'
+      : 'Reforçar os conceitos com mediação, apoio visual e exemplos concretos, reduzindo o apoio gradualmente.');
+  } else if (eventCount) {
+    reasons.push(`Possível fator de dispersão/interrupção: ${events.map(([n, label]) => `${n} ${label}`).join(', ')}.`);
+    tips.push('Conversar sobre foco durante a avaliação e verificar as condições de aplicação.');
+  }
+  if (blank) {
+    const points = ((blank / total) * 10).toFixed(1).replace('.', ',');
+    reasons.push(`${blank} questão(ões) sem resposta, o que representa ${points} ponto(s) a menos na nota final.`);
+    tips.push('Orientar a gestão do tempo e a revisão das questões antes de enviar.');
+  }
+  if (wrong.length) tips.unshift('Revisar individualmente com o(a) aluno(a) cada item não acertado.');
+  if (isLow) tips.push(`Promover a recomposição do tópico "${exam?.title || 'da avaliação'}" com novas atividades.`);
+  if (!isLow) tips.push('Manter o acompanhamento e propor atividades de aprofundamento.');
+  if (tips.length < 2) tips.push('Aplicar uma breve atividade de verificação após a revisão.');
+
+  return {
+    total, correct, errors, blank, wrong, percent, isLow, isFinished, isAdapted,
+    grade: total ? (correct / total) * 10 : 0,
+    duration, average, hints, eventCount, pattern, reasons,
+    recommendations: tips.slice(0, 4),
+  };
+};
+
+const printDiagnosticReports = (students, exam) => {
+  if (!exam || !students?.length) return;
+  const e = (v) => escapeHtml(String(v ?? ''));
+  const num = (v) => v.toFixed(1).replace('.', ',');
+  const pages = students.map((student) => {
+    const d = buildStudentDiagnostic(exam, student);
+    const cards = [
+      ['Nota / Aproveitamento', `${num(d.grade)} / ${Math.round(d.percent)}%`],
+      ['Acertos x Erros', `${d.correct} x ${d.errors}${d.blank ? ` (${d.blank} em branco)` : ''}`],
+      ['Tempo Total', formatDiagTime(d.duration)],
+      ['Média por Questão', formatDiagTime(d.average)],
+      d.isAdapted ? ['Dicas Utilizadas', d.hints] : ['Ocorrências', d.eventCount],
+    ].map(([label, value]) => `<div class="card"><small>${e(label)}</small><b>${e(value)}</b></div>`).join('');
+    const rows = d.wrong.map((w) => {
+      const flag = w.seconds === null ? '' : w.seconds < 15 ? ' (muito rápido)' : w.seconds > 120 ? ' (muito longo)' : '';
+      return `<tr><td>${e(w.number)}</td><td>${e(w.excerpt)}</td><td>${e(w.chosen || 'Em branco')}</td><td>${e(w.correctAnswer)}</td><td>${e(formatDiagTime(w.seconds))}${flag}</td></tr>`;
+    }).join('');
+    return `<section>
+      <header><div><h1>Relatório Diagnóstico de Desempenho</h1>
+        <p><b>${e(exam.title)}</b></p>
+        <p>Disciplina: ${e(exam.subject || '—')} • Série/Turma: ${e(exam.grade || '—')}</p>
+        <p>Aluno(a): <b>${e(student.studentName || '—')}</b> ${e(student.studentEmail || '')}</p>
+        <p>Data: ${e(formatDateTime(student.finishedAt || student.timestamp || student.startedAt))}</p>
+      </div><div class="seal"><small>${d.isFinished ? 'Nota' : 'Parcial'}</small><strong>${num(d.grade)}</strong></div></header>
+      <div class="cards">${cards}</div>
+      <h2>Análise do Desempenho (Por que o aluno obteve esta nota)</h2>
+      <ul>${[d.pattern, ...d.reasons].map((r) => `<li>${e(r)}</li>`).join('')}</ul>
+      <h3>Recomendações Pedagógicas</h3>
+      <ul>${d.recommendations.map((r) => `<li>${e(r)}</li>`).join('')}</ul>
+      <h2>${d.isAdapted ? 'Itens para Retomar' : 'Onde o Aluno Mais Errou'}</h2>
+      ${d.wrong.length ? `<table><thead><tr><th>Nº</th><th>Resumo da Questão</th><th>Resposta do Aluno</th><th>Gabarito Correto</th><th>Tempo</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>Parabéns! Não houve erros nesta avaliação.</p>'}
+      <footer><p>Observações:</p><div class="line"></div><div class="line"></div>
+        <div class="signs"><span>Professor(a)</span><span>Aluno(a)</span><span>Responsável / Coordenação</span></div></footer>
+    </section>`;
+  }).join('');
+
+  printHtmlDocument(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório Diagnóstico</title><style>
+    @page { size: A4 portrait; margin: 12mm; }
+    body { font-family: Arial, sans-serif; color: #000; font-size: 10.5px; margin: 0; }
+    section { break-after: page; page-break-after: always; }
+    section:last-child { break-after: auto; page-break-after: auto; }
+    header { display: flex; justify-content: space-between; gap: 12px; border-bottom: 2px solid #000; }
+    h1 { font-size: 17px; margin: 0 0 4px; } h2 { font-size: 12.5px; border-bottom: 1px solid #000; margin: 12px 0 6px; }
+    h3 { font-size: 11.5px; margin: 6px 0; } p { margin: 3px 0; } ul { margin: 4px 0; padding-left: 16px; } li { margin-bottom: 2px; }
+    .seal { border: 2px solid #000; border-radius: 8px; padding: 8px 14px; text-align: center; align-self: center; }
+    .seal strong { display: block; font-size: 24px; }
+    .cards { display: flex; gap: 6px; margin-top: 8px; }
+    .card { flex: 1; border: 1px solid #555; border-radius: 6px; padding: 5px; } .card small, .card b { display: block; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    th, td { border: 1px solid #555; padding: 3px 4px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    th:first-child { width: 6%; } th:nth-child(2) { width: 38%; } tr { break-inside: avoid; }
+    footer { margin-top: 14px; break-inside: avoid; } .line { border-bottom: 1px solid #777; height: 18px; }
+    .signs { display: flex; gap: 18px; margin-top: 36px; } .signs span { flex: 1; border-top: 1px solid #000; text-align: center; padding-top: 3px; }
+  </style></head><body>${pages}</body></html>`);
+};
+
 export default function App() {
   const initialExamId = useMemo(() => {
     try {
@@ -888,6 +1074,25 @@ export default function App() {
   const lastSwitchAtRef = useRef(0);
   const lastCopyAtRef = useRef(0);
   const restoredExamRef = useRef('');
+  const timePerQuestionRef = useRef({});
+  const questionTimerRef = useRef({ id: null, since: null });
+  const [onlyLowGrades, setOnlyLowGrades] = useState(false);
+
+  // Soma ao total da questão visível o tempo decorrido desde a última contagem
+  const flushQuestionTime = () => {
+    const { id, since } = questionTimerRef.current;
+    if (id !== null && since) {
+      const now = Date.now();
+      timePerQuestionRef.current[id] = (timePerQuestionRef.current[id] || 0) + (now - since) / 1000;
+      questionTimerRef.current.since = now;
+    }
+  };
+  const getTimeSnapshot = () => {
+    flushQuestionTime();
+    return Object.fromEntries(
+      Object.entries(timePerQuestionRef.current).map(([k, v]) => [k, Math.round(v)])
+    );
+  };
   const isStartingRef = useRef(false);
 
   // Modais do aluno
@@ -1035,6 +1240,35 @@ export default function App() {
     stopSpeech();
   }, [currentQuestionIndex]);
 
+  // Cronômetro por questão (pausa quando a aba fica oculta)
+  const timedQuestionId = view === 'quiz' ? shuffledQuestions[currentQuestionIndex]?.id ?? null : null;
+  useEffect(() => {
+    if (timedQuestionId === null) return undefined;
+    questionTimerRef.current = { id: timedQuestionId, since: document.hidden ? null : Date.now() };
+    const onVisibility = () => {
+      if (document.hidden) {
+        flushQuestionTime();
+        questionTimerRef.current.since = null;
+      } else {
+        questionTimerRef.current.since = Date.now();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      const timePerQuestion = getTimeSnapshot();
+      questionTimerRef.current = { id: null, since: null };
+      // Só grava se o aluno ainda está na prova (não após finalizar/bloquear)
+      if (viewRef.current === 'quiz' && currentExam && user) {
+        setDoc(
+          doc(db, 'exams', currentExam.id, 'responses', user.uid),
+          { timePerQuestion },
+          { merge: true }
+        ).catch((err) => console.error('Erro ao salvar tempo da questão:', err));
+      }
+    };
+  }, [timedQuestionId]);
+
   // 1. Listener de autenticação
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
@@ -1149,6 +1383,7 @@ export default function App() {
           setShuffledQuestions(restored.list);
           setStudentName(data.studentName || user.displayName || '');
           setHasMediatorSupport(Boolean(data.hasMediatorSupport));
+          timePerQuestionRef.current = { ...(data.timePerQuestion || {}) };
           setAnswers(data.answers || {});
           setStartedAt(data.startedAt || null);
           setFinishedAt(data.finishedAt || null);
@@ -1361,6 +1596,7 @@ export default function App() {
         setBlockedReason('');
         setHasMediatorSupport(false);
         setAnswers({});
+        timePerQuestionRef.current = {};
         setHintsUsed({});
         setOpenHints({});
         setAudioUsage({});
@@ -1406,6 +1642,7 @@ export default function App() {
           setTabSwitches(tabSwitchesRef.current);
           setCopyAttempts(copyAttemptsRef.current);
           setReloads(reloadsRef.current);
+          timePerQuestionRef.current = { ...(data.timePerQuestion || {}), ...timePerQuestionRef.current };
           setAnswers(data.answers || {});
           setIsBlocked(false);
           setBlockedReason('');
@@ -1733,6 +1970,7 @@ export default function App() {
       answers: {},
       hintsUsed: {},
       audioUsage: {},
+      timePerQuestion: {},
       questionOrder: built.questionOrder,
       optionOrders: built.optionOrders,
       tabSwitches: 0,
@@ -1762,6 +2000,7 @@ export default function App() {
 
     restoredExamRef.current = `${currentExam.id}:${activeUser.uid}`;
     setShuffledQuestions(built.list);
+    timePerQuestionRef.current = {};
     setAnswers({});
     setHintsUsed({});
     setOpenHints({});
@@ -1895,6 +2134,7 @@ export default function App() {
         doc(db, 'exams', currentExam.id, 'responses', user.uid),
         {
           answers: nextAnswers,
+          timePerQuestion: getTimeSnapshot(),
           lastActivityAt: new Date().toISOString(),
         },
         { merge: true }
@@ -1967,6 +2207,7 @@ export default function App() {
           autonomousScore: totalAutonomous,
           answers,
           hintsUsed: hintsUsedRef.current,
+          timePerQuestion: getTimeSnapshot(),
           audioUsage: audioUsageRef.current,
           tabSwitches: tabSwitchesRef.current,
           copyAttempts: copyAttemptsRef.current,
@@ -4618,6 +4859,23 @@ export default function App() {
                       ? `Relatório PEI / Individual (${examResponses.length} registros)`
                       : `Relatório Individual (${examResponses.length} registros)`}
                   </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+                      <input type="checkbox" checked={onlyLowGrades} onChange={(ev) => setOnlyLowGrades(ev.target.checked)} />
+                      Mostrar apenas Nota Baixa (&lt; 60%)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!examResponses.some((r) => { const d = buildStudentDiagnostic(selectedExam, r); return d.isFinished && d.isLow; })}
+                      onClick={() => printDiagnosticReports(
+                        examResponses.filter((r) => { const d = buildStudentDiagnostic(selectedExam, r); return d.isFinished && d.isLow; }),
+                        selectedExam
+                      )}
+                      className="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      🖨️ Imprimir Diagnósticos (Notas Baixas)
+                    </button>
+                  </div>
                   <table className="w-full text-left text-sm border-collapse min-w-[980px]">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
@@ -4639,7 +4897,11 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {examResponses.map((resp) => {
+                      {examResponses.filter((r) => {
+                        if (!onlyLowGrades) return true;
+                        const d = buildStudentDiagnostic(selectedExam, r);
+                        return d.isFinished && d.isLow;
+                      }).map((resp) => {
                         const isFin = resp.status === 'finished' || !resp.status;
                         const isBlk = resp.status === 'blocked' && !selectedExam.isAdapted;
                         const totalQ = selectedExam.questions?.length || 1;
@@ -4650,6 +4912,8 @@ export default function App() {
                           resp.durationSeconds < totalQ * 15;
                         const hintsTotal = countHintsUsed(resp.hintsUsed);
                         const audiosTotal = sumAudioUsage(resp.audioUsage);
+                        const diag = buildStudentDiagnostic(selectedExam, resp);
+                        const isLowGrade = diag.isFinished && diag.isLow;
 
                         return (
                           <tr
@@ -4658,6 +4922,9 @@ export default function App() {
                           >
                             <td className="py-3 px-2">
                               <div className="font-medium text-slate-900 flex flex-wrap items-center gap-1.5">
+                                {isLowGrade && (
+                                  <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-bold uppercase">Nota Baixa</span>
+                                )}
                                 <span>{resp.studentName || 'Sem nome'}</span>
                                 {selectedExam.isAdapted && resp.hasMediatorSupport && (
                                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-900">
@@ -4777,6 +5044,17 @@ export default function App() {
                                   className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold cursor-pointer"
                                 >
                                   {selectedExam.isAdapted ? 'Ver Relatório PEI / Prova' : 'Ver Prova'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => printDiagnosticReports([resp], selectedExam)}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                                    isLowGrade
+                                      ? 'bg-red-600 hover:bg-red-700 text-white'
+                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                                  }`}
+                                >
+                                  Relatório Diagnóstico
                                 </button>
                                 <button
                                   type="button"
