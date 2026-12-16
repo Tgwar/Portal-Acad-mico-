@@ -834,7 +834,7 @@ const formatDiagTime = (sec) => {
   return `${String(Math.floor(t / 60)).padStart(2, '0')} min ${String(t % 60).padStart(2, '0')} s`;
 };
 
-const buildStudentDiagnostic = (exam, response) => {
+const buildStudentDiagnostic = (exam, response, classResponses = []) => {
   const questions = [...(exam?.questions || [])].sort((a, b) => Number(a.id) - Number(b.id));
   const total = questions.length;
   const isAdapted = Boolean(exam?.isAdapted);
@@ -947,6 +947,64 @@ const buildStudentDiagnostic = (exam, response) => {
   if (wrong.length) tips.unshift('Revisar individualmente com o(a) aluno(a) cada item não acertado.');
   if (isLow) tips.push(`Promover a recomposição do tópico "${exam?.title || 'da avaliação'}" com novas atividades.`);
   if (!isLow) tips.push('Manter o acompanhamento e propor atividades de aprofundamento.');
+  // ----- Indicadores complementares -----
+  const answered = questions.filter((q) => response?.answers?.[q.id]);
+  const secondsOf = (q) => response?.timePerQuestion?.[q.id];
+  const timed = answered.filter((q) => secondsOf(q) !== undefined && secondsOf(q) !== null);
+
+  // Tempo mínimo de leitura estimado (cerca de 200 palavras por minuto)
+  const belowReading = timed.filter((q) => {
+    const words = [q.question, ...(q.options || [])].join(' ').split(/\s+/).filter(Boolean).length;
+    return secondsOf(q) < (words / 200) * 60 * 0.6;
+  });
+  if (belowReading.length) {
+    reasons.push(`Tempo insuficiente para ler: em ${belowReading.length} de ${timed.length} questão(ões), o tempo foi menor que o necessário para ler o enunciado e as alternativas.`);
+    const lucky = belowReading.filter((q) => response.answers[q.id] === q.correctAnswer).length;
+    if (lucky) reasons.push(`${lucky} acerto(s) ocorreram sem tempo de leitura e podem não representar domínio do conteúdo.`);
+  }
+
+  const chance = total ? questions.reduce((acc, q) => acc + 1 / (q.options?.length || 4), 0) / total * 100 : 0;
+  if (isLow && answered.length && percent <= chance + 5) {
+    reasons.push(`O aproveitamento (${Math.round(percent)}%) é compatível com o esperado por marcação ao acaso (cerca de ${Math.round(chance)}%).`);
+  }
+
+  const positions = answered
+    .map((q) => (response?.optionOrders?.[q.id] || []).indexOf(response.answers[q.id]))
+    .filter((i) => i >= 0);
+  if (positions.length >= 5) {
+    const counts = positions.reduce((acc, i) => ({ ...acc, [i]: (acc[i] || 0) + 1 }), {});
+    const [pos, n] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    if (n / positions.length >= 0.7) {
+      reasons.push(`Padrão de marcação: ${n} de ${positions.length} respostas na alternativa ${'ABCDEF'[pos]}.`);
+    }
+  }
+
+  const inOrder = [...timed].sort((a, b) => order.indexOf(String(a.id)) - order.indexOf(String(b.id)));
+  if (inOrder.length >= 6) {
+    const half = Math.floor(inOrder.length / 2);
+    const mean = (list) => list.reduce((acc, q) => acc + secondsOf(q), 0) / list.length;
+    const first = mean(inOrder.slice(0, half));
+    const last = mean(inOrder.slice(-half));
+    if (first >= 10 && last < first * 0.5) {
+      reasons.push(`Queda de ritmo: o tempo médio caiu de ${Math.round(first)}s na primeira metade para ${Math.round(last)}s na segunda, possível cansaço ou desistência.`);
+    }
+  }
+
+  // Comparação com a turma (somente provas finalizadas; mínimo de 3 alunos)
+  const peers = classResponses.filter((r) => r.status === 'finished' || !r.status);
+  if (peers.length >= 3 && total) {
+    const rate = (id) => {
+      const q = questions.find((item) => item.id === id);
+      return peers.filter((r) => r.answers?.[id] === q.correctAnswer).length / peers.length;
+    };
+    const classPercent = questions.reduce((acc, q) => acc + rate(q.id), 0) / total * 100;
+    reasons.push(`Comparação com a turma: o(a) aluno(a) obteve ${Math.round(percent)}% e a média da turma é ${Math.round(classPercent)}%.`);
+    const individual = wrong.filter((w) => rate(w.number) >= 0.7).map((w) => w.number);
+    const collective = wrong.filter((w) => rate(w.number) < 0.4).map((w) => w.number);
+    if (individual.length) reasons.push(`Dificuldade individual: a maioria da turma acertou a(s) questão(ões) ${individual.join(', ')}.`);
+    if (collective.length) reasons.push(`Dificuldade coletiva: a maioria da turma também errou a(s) questão(ões) ${collective.join(', ')}; vale retomar com todos.`);
+  }
+
   if (tips.length < 2) tips.push('Aplicar uma breve atividade de verificação após a revisão.');
 
   return {
@@ -957,12 +1015,12 @@ const buildStudentDiagnostic = (exam, response) => {
   };
 };
 
-const printDiagnosticReports = (students, exam) => {
+const printDiagnosticReports = (students, exam, classResponses = []) => {
   if (!exam || !students?.length) return;
   const e = (v) => escapeHtml(String(v ?? ''));
   const num = (v) => v.toFixed(1).replace('.', ',');
   const pages = students.map((student) => {
-    const d = buildStudentDiagnostic(exam, student);
+    const d = buildStudentDiagnostic(exam, student, classResponses);
     const cards = [
       ['Nota / Aproveitamento', `${num(d.grade)} / ${Math.round(d.percent)}%`],
       ['Acertos x Erros', `${d.correct} x ${d.errors}${d.blank ? ` (${d.blank} em branco)` : ''}`],
@@ -984,6 +1042,13 @@ const printDiagnosticReports = (students, exam) => {
       <div class="cards">${cards}</div>
       <h2>Análise do Desempenho (Por que o aluno obteve esta nota)</h2>
       <ul>${[d.pattern, ...d.reasons].map((r) => `<li>${e(r)}</li>`).join('')}</ul>
+      <h3>Outros motivos observados pelo(a) professor(a) (marque)</h3>
+      <div class="checks">${[
+        'Não compreendeu o enunciado', 'Dificuldade nos cálculos', 'Não dominou o conteúdo',
+        'Dificuldade de leitura', 'Distração ou desatenção', 'Desmotivação / desinteresse',
+        'Ansiedade ou nervosismo', 'Faltou às aulas do conteúdo', 'Não estudou / não revisou',
+        'Problema no aparelho ou internet', 'Questão de saúde ou familiar', 'Outro: ______________',
+      ].map((item) => `<span>( ) ${item}</span>`).join('')}</div>
       <h3>Recomendações Pedagógicas</h3>
       <ul>${d.recommendations.map((r) => `<li>${e(r)}</li>`).join('')}</ul>
       <h2>${d.isAdapted ? 'Itens para Retomar' : 'Onde o Aluno Mais Errou'}</h2>
@@ -1008,6 +1073,7 @@ const printDiagnosticReports = (students, exam) => {
     table { width: 100%; border-collapse: collapse; table-layout: fixed; }
     th, td { border: 1px solid #555; padding: 3px 4px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
     th:first-child { width: 6%; } th:nth-child(2) { width: 38%; } tr { break-inside: avoid; }
+    .checks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px 10px; }
     footer { margin-top: 14px; break-inside: avoid; } .line { border-bottom: 1px solid #777; height: 18px; }
     .signs { display: flex; gap: 18px; margin-top: 36px; } .signs span { flex: 1; border-top: 1px solid #000; text-align: center; padding-top: 3px; }
   </style></head><body>${pages}</body></html>`);
@@ -4869,7 +4935,8 @@ export default function App() {
                       disabled={!examResponses.some((r) => { const d = buildStudentDiagnostic(selectedExam, r); return d.isFinished && d.isLow; })}
                       onClick={() => printDiagnosticReports(
                         examResponses.filter((r) => { const d = buildStudentDiagnostic(selectedExam, r); return d.isFinished && d.isLow; }),
-                        selectedExam
+                        selectedExam,
+                        examResponses
                       )}
                       className="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white text-xs font-semibold cursor-pointer"
                     >
@@ -5047,7 +5114,7 @@ export default function App() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => printDiagnosticReports([resp], selectedExam)}
+                                  onClick={() => printDiagnosticReports([resp], selectedExam, examResponses)}
                                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                                     isLowGrade
                                       ? 'bg-red-600 hover:bg-red-700 text-white'
